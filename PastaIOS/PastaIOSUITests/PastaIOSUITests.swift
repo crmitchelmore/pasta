@@ -111,6 +111,14 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: Self.uiTimeout), "Captured clipboard entry not shown in History")
         XCTAssertFalse(element("history.emptyState").exists, "Empty state shown although an entry was captured")
 
+        let copy = app.buttons.matching(identifier: "history.copy").firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout))
+        XCTAssertTrue(copy.isHittable, "Copy should be available directly from History")
+        copy.tap()
+        XCTAssertEqual(copy.value as? String, "Copied")
+        XCTAssertTrue(row.isHittable, "Copy should leave the user in History")
+        XCTAssertFalse(app.navigationBars["Entry"].exists, "Copy should not open the entry")
+
         row.tap()
         let detailBar = app.navigationBars["Entry"]
         // A tap landing while the list is still settling after the capture can be dropped.
@@ -120,11 +128,26 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Entry detail screen did not open")
         XCTAssertTrue(app.staticTexts[content].firstMatch.waitForExistence(timeout: Self.uiTimeout),
                       "Detail must display the captured content")
-        let back = detailBar.buttons.element(boundBy: 0)
-        XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
-        back.tap()
+        XCTAssertTrue(element("detail.copy").isHittable, "Detail must provide Copy")
+        XCTAssertTrue(element("detail.share").isHittable, "Detail must provide Share")
+
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        defer { device.orientation = originalOrientation }
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Rotation lost the selected entry")
+        XCTAssertTrue(element("detail.copy").isHittable)
+        device.orientation = .portrait
+        XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Returning to portrait lost the entry")
+
+        if !row.isHittable {
+            // A compact split view shows the same detail as a pushed screen.
+            let back = detailBar.buttons.element(boundBy: 0)
+            XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
+            back.tap()
+        }
         XCTAssertTrue(app.navigationBars["Clipboard History"].waitForExistence(timeout: Self.uiTimeout),
-                      "Back did not return to the History list")
+                      "History must remain visible beside the detail or after going back")
 
         openTab("Settings", expecting: "settings.list")
         XCTAssertEqual(element("settings.entryCount").label, "1", "One clipboard capture must produce exactly one stored entry")
