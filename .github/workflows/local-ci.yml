@@ -27,13 +27,9 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - name: Verify the persistent runner
-        shell: bash
-        run: |
-          test "$RUNNER_OS" = macOS
-          test "$(uname -m)" = arm64
-          echo "Runner: $RUNNER_NAME"
-          xcodebuild -version
-          git --version
+        uses: crmitchelmore/app-ci/actions/verify-macos-toolchain@de84525fcece8403cb4e2bc8a22e9d51f17c9f30 # v1.2.0
+        with:
+          architecture: arm64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: inputs.mode != 'verify'
         with:
