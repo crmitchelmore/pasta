@@ -6,7 +6,7 @@
 # without anything in the workflow noticing. This closes that gap.
 #
 #   VALID            -> exit 0 (the build is available in TestFlight)
-#   INVALID / FAILED -> exit 1 with the build attributes (::error::)
+#   rejected upload or unavailable linked build -> exit 1 with Apple diagnostics
 #   timeout          -> exit 1: acceptance remains unverified (do not re-upload)
 #
 # Usage: scripts/ci-asc-wait-for-build.sh <marketing-version> <build-number>
@@ -99,51 +99,29 @@ print(matches[0]["id"])' "$BUNDLE_ID") || {
 }
 echo "    app id: $APP_ID"
 
-QUERY="$API/v1/builds?filter%5Bapp%5D=$APP_ID&filter%5Bversion%5D=$BUILD_NUMBER&filter%5BpreReleaseVersion.version%5D=$VERSION&fields%5Bbuilds%5D=version,processingState,uploadedDate,expired,minOsVersion&sort=-uploadedDate&limit=5"
+# Use the same upload identity and acceptance rules as app-ci v1.2.0.
+# The vendored module is byte-for-byte from de84525fcece8403cb4e2bc8a22e9d51f17c9f30.
+WAITER="$(dirname "$0")/asc-upload.mjs"
+QUERY=$(node "$WAITER" url "$APP_ID" "$VERSION" "$BUILD_NUMBER")
 DEADLINE=$(( $(date +%s) + ASC_TIMEOUT_MINUTES * 60 ))
-
-echo "==> Waiting up to ${ASC_TIMEOUT_MINUTES} min for build $VERSION ($BUILD_NUMBER) to finish processing (poll every ${ASC_POLL_SECONDS}s)"
-ATTEMPT=0
+echo "==> Waiting up to ${ASC_TIMEOUT_MINUTES} min for $VERSION ($BUILD_NUMBER)"
 while :; do
-  ATTEMPT=$((ATTEMPT + 1))
   if RESP=$(asc_get "$QUERY"); then
-    STATE=$(printf '%s' "$RESP" | python3 -c '
-import json, sys
-data = json.load(sys.stdin).get("data", [])
-if not data:
-    print("NOT_FOUND")
-else:
-    attrs = data[0]["attributes"]
-    print(attrs.get("processingState", "UNKNOWN"))
-    print(json.dumps({"id": data[0]["id"], **attrs}, indent=2), file=sys.stderr)' 2> "${RUNNER_TEMP:-/tmp}/asc-build-attributes.json")
-    ATTRS=$(cat "${RUNNER_TEMP:-/tmp}/asc-build-attributes.json" 2>/dev/null || true)
-    echo "    [$(date -u +%H:%M:%S)] attempt $ATTEMPT: processingState=$STATE"
-    case "$STATE" in
-      VALID)
-        echo "==> Build $VERSION ($BUILD_NUMBER) processed successfully and is available in TestFlight."
-        echo "$ATTRS"
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          { echo ""; echo "App Store Connect processing: **VALID**"; echo '```json'; echo "$ATTRS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        fi
-        exit 0
-        ;;
-      INVALID|FAILED)
-        echo "::error::App Store Connect rejected build $VERSION ($BUILD_NUMBER): processingState=$STATE. Check the email from App Store Connect / the TestFlight tab for the reason."
-        echo "$ATTRS"
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          { echo ""; echo "App Store Connect processing: **$STATE**"; echo '```json'; echo "$ATTRS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        fi
-        exit 1
-        ;;
-      *) ;;  # PROCESSING or NOT_FOUND (the upload has not surfaced yet) - keep waiting
-    esac
+    if ! STATE=$(node "$WAITER" inspect "$APP_ID" "$VERSION" "$BUILD_NUMBER" <<< "$RESP"); then
+      exit 1
+    fi
+    echo "    $STATE"
+    if [[ "$STATE" == "VALID "* ]]; then
+      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        echo "App Store Connect processing: **VALID** (linked build ${STATE#VALID })" >> "$GITHUB_STEP_SUMMARY"
+      fi
+      exit 0
+    fi
   else
-    echo "    [$(date -u +%H:%M:%S)] attempt $ATTEMPT: App Store Connect request failed (transient?); will retry"
-    echo "$RESP" | head -c 2000 || true
+    echo "App Store Connect request failed; retrying until the deadline." >&2
   fi
-
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-    echo "::error::Could not verify App Store Connect acceptance of build $VERSION ($BUILD_NUMBER) after ${ASC_TIMEOUT_MINUTES} min (last state: ${STATE:-unknown}). The upload may still finish; check this existing build in TestFlight or rerun this polling script. Do not re-upload the same build number."
+    echo "::error::Could not verify App Store Connect acceptance of $VERSION ($BUILD_NUMBER). Check the existing upload. Do not re-upload the same build number."
     exit 1
   fi
   sleep "$ASC_POLL_SECONDS"

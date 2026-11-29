@@ -36,3 +36,10 @@ test('every fresh archive passes the SDK check before export on both trains', ()
     assert.match(steps[index], /^      if: steps\.existing\.outputs\.skip_upload != 'true'$/m);
   }
 });
+
+test('TestFlight processing runs the local recovery command for the uploaded version and build', () => {
+  const step = job('testflight').split('    - name: Wait for App Store Connect processing\n')[1].split('    - name: ')[0];
+  assert.match(step, /run: scripts\/ci-asc-wait-for-build\.sh "\$VERSION" "\$BUILD_NUMBER"/);
+  assert.ok(step.includes('VERSION: ${{ steps.version.outputs.version }}'));
+  assert.ok(step.includes('BUILD_NUMBER: ${{ steps.build_number.outputs.build }}'));
+});

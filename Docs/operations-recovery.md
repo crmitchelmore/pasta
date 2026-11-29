@@ -23,9 +23,15 @@ processing** step in the iOS release run. It checks the upload for the exact
 bundle, version and build. Apple can return a `FAILED` upload and an ITMS
 error code before it creates a TestFlight build.
 
-After a timeout, inspect that same upload in App Store Connect. If processing
-has since created a build, use `scripts/ci-asc-wait-for-build.sh` with the
-same bundle ID, marketing version and build number to confirm its state.
+Run the same check locally using the affected train’s bundle ID:
+
+```sh
+BUNDLE_ID="$TRAIN_BUNDLE_ID" scripts/ci-asc-wait-for-build.sh "$MARKETING_VERSION" "$BUILD_NUMBER"
+```
+
+Set `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and `ASC_KEY_PATH`
+for the train’s App Store Connect API key. The script can report a failed
+upload before a build exists.
 A timeout alone does not justify uploading the binary again.
 
 ## Signing keys and symbols
