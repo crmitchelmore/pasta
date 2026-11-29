@@ -22,7 +22,7 @@ jobs:
     # The github context belongs to the caller in reusable runs, so only a
     # direct dispatch of this workflow has to come from the owner on main.
     if: github.workflow != 'Release iOS (TestFlight)' || (github.actor == github.repository_owner && github.ref == 'refs/heads/main')
-    runs-on: ${{ vars.PASTA_NATIVE_RUNNER || 'pasta-local' }}
+    runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 45
     env:
       DERIVED_DATA: .build/ios-derived
@@ -42,10 +42,9 @@ jobs:
     # fixture entry the What's New UI test reads and failed every Alpha
     # preflight (alpha-build-1, run 34682319511).
     - name: Select Xcode
-      if: runner.name != 'bravo-mini-pasta'
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
-        xcode-version: '26.3'
+        xcode-version: '27.0'
     - name: Cache SwiftPM checkouts and build intermediates
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -54,9 +53,9 @@ jobs:
           .build/ios-derived/Build/Intermediates.noindex
 
           '
-        key: ios-e2e-${{ runner.os }}-${{ hashFiles('Package.resolved', 'PastaIOS/PastaIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+        key: ios-release-e2e-xcode27.0-${{ runner.arch }}-${{ hashFiles('Package.resolved', 'PastaIOS/PastaIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
           'Package.swift', 'PastaIOS/PastaIOS.xcodeproj/project.pbxproj') }}
-        restore-keys: 'ios-e2e-${{ runner.os }}-
+        restore-keys: 'ios-release-e2e-xcode27.0-${{ runner.arch }}-
 
           '
     - name: Create iPhone simulator
@@ -91,7 +90,7 @@ jobs:
   testflight:
     name: Archive, Export & Upload to TestFlight
     needs: preflight
-    runs-on: ${{ vars.PASTA_NATIVE_RUNNER || 'pasta-local' }}
+    runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     steps:
     - name: Checkout code
@@ -106,10 +105,9 @@ jobs:
     - name: Stamp isolated release configuration
       run: python3 scripts/configure-release-train.py
     - name: Select Xcode
-      if: runner.name != 'bravo-mini-pasta'
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
-        xcode-version: '26.3'
+        xcode-version: '27.0'
     - name: Validate secrets
       env:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -227,6 +225,12 @@ jobs:
         \ CURRENT_PROJECT_VERSION=\"$BUILD_NUMBER\" \\\n  OTHER_CODE_SIGN_FLAGS=\"--keychain $KEYCHAIN_PATH\" \\\n  2>&1 |\
         \ tee \"$BUILD_DIR/archive.log\"\n"
       if: steps.existing.outputs.skip_upload != 'true'
+    - name: Check App Store SDK in archive
+      if: steps.existing.outputs.skip_upload != 'true'
+      uses: crmitchelmore/app-ci/actions/verify-ios-sdk@3da5d9486fb3acf80cd4562af246116392fb01b1 # v1.0.0
+      with:
+        archive: ${{ env.ARCHIVE_PATH }}
+
     - name: Verify archive metadata
       env:
         VERSION: ${{ steps.version.outputs.version }}
