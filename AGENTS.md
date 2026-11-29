@@ -117,6 +117,30 @@ for provenance and the update procedure.
 - Privacy is opt-in only: clipboard content leaves the device only through explicitly enabled iCloud sync, approved Tailnet Sync pairings, or validated semantic search (embeddings never include secrets, Tailnet-received or iCloud-excluded entries unless the endpoint is loopback; see `Docs/semantic-search.md`). Tailnet forwarding, onward iCloud publication and clipboard replacement are separate per-peer controls, off by default. File payloads remain tailnet-only.
 - `AGENTS.md` is the single source of agent instructions. `CLAUDE.md` imports it with `@AGENTS.md`, and `.github/copilot-instructions.md` holds code patterns and signing notes that defer to this file for build, test, release and merge rules; edit here rather than copying sections.
 
+## PostHog maintenance
+
+VS Code Copilot and Claude Code have a project-scoped HTTP server named
+`posthog`. Connect with OAuth and select the Pasta project. PostHog routes
+the account to its US or EU region automatically. For a client that requires
+a personal API key, supply a least-privilege read-only key as a Bearer token
+from its secret store. Keep credentials out of repository files and logs.
+See [PostHog MCP setup](https://posthog.com/docs/model-context-protocol).
+
+After a release, use read-only, non-AI MCP tools for these checks:
+
+- Review the top error groups and newly seen exceptions since the previous
+  release. Check affected versions and counts. Search existing issues before
+  opening a fix issue with a sanitized summary and a link to the error group.
+- Review stale and fully rolled-out feature flags. Check code references and
+  active client versions before proposing removal in an issue.
+- Compare existing key event counts and saved insight trends with an equal
+  pre-release window. Record the time windows, release version, and any
+  collection gaps before attributing a change to the release.
+
+Some MCP tools invoke LLMs and may incur PostHog AI spend. Skip any tool
+whose billing is unclear. Use existing telemetry and leave AI processing,
+billing settings, event collection, and live flags unchanged.
+
 ## Apple documentation (Sosumi)
 
 Apple Developer documentation needs JavaScript, so agents can't read
@@ -151,6 +175,8 @@ The rule is simple: **nothing reaches users unless every e2e suite on every surf
 
    On a PR these run only when it touches `PastaIOS/**`, `Package.swift`/`Package.resolved`, `Resources/**` or the native CI scripts, or when it carries the `ci:full` label. Add that label for workflow, signing or release-tooling changes. Every push to `main`, and every manual dispatch, always runs everything; that run is the full verification.
 
+   Build & Test may also skip on a PR when the complete diff contains only explicitly allowlisted documentation or MCP client configuration and the full lane is inactive. CI gate validates that skip.
+
    The always-running `ci-gate` job (`CI gate`) is green only when every suite that ran succeeded. It accepts a skipped Playwright run only when path detection proved the landing page untouched, and a skipped iOS run only on a PR routed to the fast lane.
 
    GitHub enforces this through a repository **ruleset** on `main`. It requires a pull request plus the checks `CI gate`, `Build & Test` and `Appcast & Cloudflare config contract`, with an admin bypass so release.yml's appcast commit-back can land. The routed jobs are not required directly: a job skipped by its `if:` reports success, so `CI gate` enforces them instead.
@@ -168,7 +194,9 @@ The rule is simple: **nothing reaches users unless every e2e suite on every surf
 6. **A landing-page deployment** waits for completed CI and checks out its exact SHA. `scripts/ci-verify-landing-deploy.mjs` independently requires successful macOS (including its `Launch smoke test` step), iOS, appcast, path-detection and Playwright jobs before Cloudflare publication; missing/skipped browser evidence cannot authorize a deployment. An automatic CI run with a verified irrelevant-path skip makes no deployment. Manual deployment requires successful CI/browser evidence on the selected main SHA. Before publishing, main must still match or be an appcast-only descendant (release commit-back); other superseding changes fail closed. This applies to deploy-landing-page.yml. release.yml independently applies the shared surface gate to the exact tagged commit before GitHub publication, including manually created tags; it permits a push-only browser path skip after successful path detection. Required jobs must have finished successfully even when the CI run is still completing auto-release. Both publishers reject superseded landing source before deploying and share a workflow-level concurrency group held through release verification. A failure or cancellation after GitHub publication was attempted queries the release and drafts it if public, including a partially failed asset upload; only a 404 is treated as absent. Homebrew publication is safe to retry when its cask already matches. Publication across GitHub, Pages and Homebrew is not atomic; see TESTING.md.
 7. **Production is re-probed every six hours** by `.github/workflows/monitor.yml` (`npm run test:live`): landing page and security headers, the `/download` redirect, the live appcast parsing/signature/DMG reachability, and the feed advertising the newest published release. A red run creates or updates an incident issue assigned to the repository owner, with the failing run and recovery steps; a subsequent healthy probe closes it. This does not depend on the scheduled actor's personal email settings.
 
-Merge sequentially using `scripts/ci-merge-after-release.mjs <PR>`. It requires green checks and refuses:
+Several reviewed PRs may share one tested Alpha. Build a same-repository batch branch from current main, merge the chosen member heads, and list every PR number and full SHA in the batch PR. Run required checks on the combined revision. If a member changes, refresh or exclude it before landing. Preserve issue-closing references. After the batch lands, verify the Alpha receipt against its main SHA and close only members whose included heads still match.
+
+Land each batch (or standalone PR) through `scripts/ci-merge-after-release.mjs <PR>`. The publication window applies once to the combined merge. The gate refuses:
 - while main CI, either release lane or landing deployment is queued or running;
 - while the newest completed main CI run is red, unless `--fix-forward` is passed for the fix itself. After a merge, wait for active build/publication jobs and live verification before merging again. Apple review can remain pending while Alpha continues. Never use `--admin` or auto-merge to sidestep that wait. Commit type does not establish safe supersession.
 
