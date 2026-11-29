@@ -57,19 +57,9 @@ cmd_create_simulator() {
   # hardware keyboard makes typeText fail with no keyboard focus.
   defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 
-  RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
-import json, sys
-rts = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
-rts.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
-print(rts[-1]["identifier"])')
-  DEVICE_TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-types = json.load(sys.stdin)["devicetypes"]
-for wanted in ("iPhone 17", "iPhone 16", "iPhone 16e", "iPhone 15"):
-    for t in types:
-        if t["name"] == wanted:
-            print(t["identifier"]); sys.exit(0)
-print(types[0]["identifier"])')
+  # Device-specific runtime images can share a version with the generic image.
+  pair=$(xcrun simctl list runtimes -j | python3 "$(dirname "$0")/ci-select-ios-simulator.py")
+  IFS=$'\t' read -r RUNTIME DEVICE_TYPE <<< "$pair"
   echo "==> Runtime: $RUNTIME"
   echo "==> Device type: $DEVICE_TYPE"
   UDID=$(xcrun simctl create "$SIM_NAME" "$DEVICE_TYPE" "$RUNTIME")

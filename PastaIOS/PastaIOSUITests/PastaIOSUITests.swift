@@ -99,12 +99,8 @@ final class PastaIOSUITests: PastaUITestCase {
 
     // MARK: - Capture, detail, search and persistence
 
-    /// Pasteboard text at activation is captured exactly once, opens in
-    /// detail, is found by FTS search while unrelated queries return nothing,
-    /// and survives termination. The relaunch puts an unrelated URL on the
-    /// pasteboard, so the first entry can only come back from the on-disk
-    /// database, not by recapturing the fixture, and the URL must be classified.
-    func testCaptureDetailSearchAndPersistenceAcrossRelaunch() {
+    /// Capture exactly once, open the detail, and search for matching and unrelated text.
+    func testCaptureDetailAndSearch() {
         let token = "PastaJourney\(UUID().uuidString.prefix(8))"
         let content = "Captured clipboard content \(token)"
         launchApp(pasteboard: content)
@@ -144,6 +140,15 @@ final class PastaIOSUITests: PastaUITestCase {
         searchField.buttons.firstMatch.tap()
         XCTAssertTrue(element("search.emptyPrompt").waitForExistence(timeout: Self.uiTimeout), "Clearing must return to the prompt")
         XCTAssertFalse(element("search.row").exists)
+    }
+
+    /// The first entry must survive relaunch without being recaptured from the pasteboard.
+    func testPersistedCaptureAndURLDeletionAcrossRelaunch() {
+        let token = "PastaJourney\(UUID().uuidString.prefix(8))"
+        let content = "Captured clipboard content \(token)"
+        launchApp(pasteboard: content)
+        waitForMainUI()
+        XCTAssertTrue(app.staticTexts[content].firstMatch.waitForExistence(timeout: Self.uiTimeout))
 
         // The replacement is a URL, so the capture must run the shared
         // detectors rather than storing everything as plain text.
