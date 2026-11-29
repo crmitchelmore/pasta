@@ -23,9 +23,11 @@ layout, and resolves resources and pinned Sparkle tools from those same builds.
 `scripts/tests/test_swift_build_paths.py` checks this contract; native signed
 launch and outside-world release checks are still required.
 An owner can temporarily set the repository variable `PASTA_NATIVE_RUNNER` to
-`macos-15` for CI and release workers when local capacity is unavailable, then
-delete it to restore `pasta-local`. Hosted jobs select Xcode 26.3 and retain all
-the same gates; untrusted pull requests always use GitHub-hosted runners.
+`macos-15` for CI and the macOS release worker when local capacity is unavailable, then
+delete it to restore `pasta-local`. Untrusted pull requests always use GitHub-hosted runners.
+The iOS release preflight and archive use the hosted `xcode-27` image and Xcode
+27.0 for Apple's April 2027 SDK requirement. To use a provisioned runner with
+that toolchain and simulator, set `PASTA_IOS_RELEASE_RUNNER`.
 
 ## Quick Search history scope
 

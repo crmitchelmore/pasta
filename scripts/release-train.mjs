@@ -95,8 +95,9 @@ if(command === 'allocate' || command === 'prepare') {
     const versions=train === 'alpha'
         ? {mac:config.versions.mac,ios:alphaIOSVersion(config.versions.ios,ledger.filter(m=>m.train === 'stable').map(m=>m.surfaces.ios.version))}
         : {mac:required('mac-version'),ios:required('ios-version')};
+    const toolchains = {ios: 'Xcode 27.0', mac: 'Xcode 26.3'};
     const manifest={schema:1,train,tag,source,...allocation,createdAt:new Date().toISOString(),ci:proof,
-        selectedAlpha:alpha?.tag ?? null,toolchain:'Xcode 26.3',dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
+        selectedAlpha:alpha?.tag ?? null,toolchain:`macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
     for(const surface of surfaces) {
         const platform=surface === 'ios'?'ios':'mac';
         const base=train === 'alpha' ? git('rev-parse', `${source}^1`) : baseline(all,surface);
@@ -104,7 +105,7 @@ if(command === 'allocate' || command === 'prepare') {
         const commits=parseCommits(git('log','--first-parent','--reverse','--format=%H%x1f%s%x1f%b%x1e',`${base}..${source}`));
         const notes=notesFor(commits,platform,`https://github.com/${repo}/compare/${base}...${source}`);
         const storeNotes=notes.length <= 4000 ? notes : notes.slice(0,3900)+'\nFull release notes are available in the app.';
-        manifest.surfaces[surface]={build:surface === "mac-direct" ? allocation.build : iosBuild,version:versions[platform],baseline:base,notes,notesHash:digest(notes),storeNotes,storeNotesHash:digest(storeNotes)};
+        manifest.surfaces[surface]={toolchain:toolchains[platform],build:surface === "mac-direct" ? allocation.build : iosBuild,version:versions[platform],baseline:base,notes,notesHash:digest(notes),storeNotes,storeNotesHash:digest(storeNotes)};
     }
     validateManifest(manifest);
     if(train === 'stable') assertStableVersionAdvance(versions.mac, all.filter(r=>!r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name)).map(r=>r.tag_name.slice(1)));

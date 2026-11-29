@@ -157,20 +157,32 @@ import json, os, sys
 url = sys.argv[-1]
 if '/v1/apps?' in url:
     apps = json.loads(os.environ.get('MOCK_ASC_APPS', json.dumps([
-        {'id': 'fake-app', 'attributes': {'bundleId': 'com.pasta.ios'}}
+        {'id': '456', 'attributes': {'bundleId': 'com.pasta.ios'}}
     ])))
     print(json.dumps({'data': apps}))
 else:
     state = os.environ.get('MOCK_ASC_STATE', 'VALID')
-    if 'filter%5Bapp%5D=fake-app' not in url:
-        state = 'NOT_FOUND'
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query)
+    if (parsed.path != '/v1/apps/456/buildUploads' or query['filter[platform]'] != ['IOS']
+            or query['filter[cfBundleShortVersionString]'] != ['1.2.3']
+            or query['filter[cfBundleVersion]'] != ['123'] or query['include'] != ['build']):
+        sys.exit(1)
     if state == 'HTTP_FAILURE':
-        print('Service unavailable')
         sys.exit(22)
-    data = [] if state == 'NOT_FOUND' else [{'id': 'fake-build', 'attributes': {
-        'processingState': state, 'version': '123', 'expired': False,
-    }}]
-    print(json.dumps({'data': data}))
+    attrs = {'platform': 'IOS', 'cfBundleShortVersionString': '1.2.3', 'cfBundleVersion': '123',
+             'state': {'state': 'COMPLETE'}}
+    upload = {'type': 'buildUploads', 'attributes': attrs,
+              'relationships': {'build': {'data': {'type': 'builds', 'id': 'linked'}}}}
+    row = {'id': 'linked', 'type': 'builds', 'attributes': {'version': '123', 'processingState': state}}
+    if state == 'FAILED_UPLOAD':
+        attrs['state'] = {'state': 'FAILED', 'errors': [{'code': 'ITMS-90000'}]}
+    if state == 'WRONG_LINK':
+        row['id'] = 'another-build'
+        row['attributes']['processingState'] = 'VALID'
+    print(json.dumps({'data': [] if state == 'NOT_FOUND' else [upload],
+                      'included': [] if state == 'FAILED_UPLOAD' else [row]}))
 """)
 
     def test_asc_confirmed_valid_build_passes(self):
@@ -181,15 +193,15 @@ else:
         self.prepare_asc()
         apps = [
             {'id': 'alpha-app', 'attributes': {'bundleId': 'com.pasta.ios.alpha'}},
-            {'id': 'fake-app', 'attributes': {'bundleId': 'com.pasta.ios'}},
+            {'id': '456', 'attributes': {'bundleId': 'com.pasta.ios'}},
         ]
         output = self.run_script('ci-asc-wait-for-build.sh', '1.2.3', '123',
                                  success=True, MOCK_ASC_APPS=json.dumps(apps))
-        self.assertIn('app id: fake-app', output)
+        self.assertIn('app id: 456', output)
 
     def test_asc_missing_or_ambiguous_exact_identity_fails(self):
         self.prepare_asc()
-        exact = {'id': 'fake-app', 'attributes': {'bundleId': 'com.pasta.ios'}}
+        exact = {'id': '456', 'attributes': {'bundleId': 'com.pasta.ios'}}
         for apps in ([], [{'id': 'alpha-app', 'attributes': {'bundleId': 'com.pasta.ios.alpha'}}],
                      [exact, exact], [{'id': 'missing-attributes'}]):
             with self.subTest(apps=apps):
@@ -198,17 +210,24 @@ else:
                 self.assertIn('refusing to poll another app', output)
                 self.assertNotIn('processed successfully', output)
 
+    def test_failed_upload_reports_apple_error_before_build_exists(self):
+        self.prepare_asc()
+        output = self.run_script('ci-asc-wait-for-build.sh', '1.2.3', '123',
+                                 success=False, MOCK_ASC_STATE='FAILED_UPLOAD')
+        self.assertIn('Upload failed processing: ITMS-90000', output)
+        self.assertNotIn('Could not verify', output)
+
     def test_asc_rejected_build_fails(self):
         self.prepare_asc()
-        for state in ('INVALID', 'FAILED'):
+        for state in ('INVALID', 'FAILED', 'UNKNOWN'):
             with self.subTest(state=state):
                 output = self.run_script('ci-asc-wait-for-build.sh', '1.2.3', '123',
                                          success=False, MOCK_ASC_STATE=state)
-                self.assertIn('rejected build', output)
+                self.assertIn('Linked build unavailable: ' + state, output)
 
     def test_asc_unverified_build_or_api_failure_cannot_pass_on_timeout(self):
         self.prepare_asc()
-        for state in ('PROCESSING', 'NOT_FOUND', 'UNKNOWN', 'HTTP_FAILURE'):
+        for state in ('PROCESSING', 'NOT_FOUND', 'WRONG_LINK', 'HTTP_FAILURE'):
             with self.subTest(state=state):
                 output = self.run_script('ci-asc-wait-for-build.sh', '1.2.3', '123',
                                          success=False, MOCK_ASC_STATE=state)

@@ -16,9 +16,11 @@ class SwiftBuildPathTests(unittest.TestCase):
         trusted = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
         route = f"{trusted} && (vars.PASTA_NATIVE_RUNNER || 'pasta-local') || 'macos-15'"
         self.assertEqual(ci.count(route), 2)
-        for name in ("release.yml", "release-ios.yml"):
-            self.assertIn("runs-on: ${{ vars.PASTA_NATIVE_RUNNER || 'pasta-local' }}",
-                          (workflows / name).read_text())
+        self.assertIn("runs-on: ${{ vars.PASTA_NATIVE_RUNNER || 'pasta-local' }}",
+                      (workflows / "release.yml").read_text())
+        ios = (workflows / "release-ios.yml").read_text()
+        self.assertEqual(ios.count("runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}"), 2)
+        self.assertEqual(ios.count("xcode-version: '27.0'"), 2)
 
     def test_commands_preserve_pins_cache_architecture_and_guarded_scratch(self):
         with tempfile.TemporaryDirectory() as folder:

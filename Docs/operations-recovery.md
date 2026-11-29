@@ -18,10 +18,21 @@ applies to docs/build commits as well: commit prefixes cannot establish that a
 superseding change is safe. The repository admin exception exists for release
 appcast commit-back; do not use it to bypass code review or checks.
 
-Completed failed releases need diagnosis, but do not permanently lock out a
-corrective PR. For a failed upload, query App Store Connect for the existing
-version/build and rerun only `ci-asc-wait-for-build.sh`; never duplicate an
-upload just because polling timed out.
+For a TestFlight processing failure, open the **Wait for App Store Connect
+processing** step in the iOS release run. It checks the upload for the exact
+bundle, version and build. Apple can return a `FAILED` upload and an ITMS
+error code before it creates a TestFlight build.
+
+Run the same check locally using the affected train’s bundle ID:
+
+```sh
+BUNDLE_ID="$TRAIN_BUNDLE_ID" scripts/ci-asc-wait-for-build.sh "$MARKETING_VERSION" "$BUILD_NUMBER"
+```
+
+Set `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and `ASC_KEY_PATH`
+for the train’s App Store Connect API key. The script can report a failed
+upload before a build exists.
+A timeout alone does not justify uploading the binary again.
 
 ## Signing keys and symbols
 
