@@ -319,14 +319,15 @@ jobs:
       if: steps.existing.outputs.skip_upload != 'true'
     - name: Wait for App Store Connect processing
       if: steps.existing.outputs.skip_upload != 'true' && (steps.upload.outputs.enabled == 'true')
+      uses: crmitchelmore/app-ci/actions/wait-for-ios-build@de84525fcece8403cb4e2bc8a22e9d51f17c9f30 # v1.2.0
       env:
-        VERSION: ${{ steps.version.outputs.version }}
-        BUILD_NUMBER: ${{ steps.build_number.outputs.build }}
-        APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-        ASC_TIMEOUT_MINUTES: 45
-        ASC_POLL_SECONDS: 60
-      run: scripts/ci-asc-wait-for-build.sh "$VERSION" "$BUILD_NUMBER"
+        ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      with:
+        bundle-id: ${{ env.BUNDLE_ID }}
+        version: ${{ steps.version.outputs.version }}
+        build: ${{ steps.build_number.outputs.build }}
+        timeout-minutes: '45'
     - name: Verify exported IPA (dry run)
       if: steps.existing.outputs.skip_upload != 'true' && (steps.upload.outputs.enabled != 'true')
       env:

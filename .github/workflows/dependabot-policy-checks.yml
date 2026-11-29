@@ -6,10 +6,6 @@ permissions:
   contents: read
 jobs:
   policy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - run: node --test .github/scripts/dependabot-merge.test.mjs
+    uses: crmitchelmore/app-ci/.github/workflows/node-test.yml@de84525fcece8403cb4e2bc8a22e9d51f17c9f30 # v1.2.0
+    with:
+      test-file: .github/scripts/dependabot-merge.test.mjs
