@@ -164,24 +164,23 @@ jobs:
         mkdir -p "$HOME/.appstoreconnect/private_keys"
         printf '%s' "$KEY_DATA" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_B3BM4F88FJ.p8"
         echo "ASC_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_B3BM4F88FJ.p8" >> "$GITHUB_ENV"
-    - name: Submit approved Stable iOS build when Apple has processed it
+    - name: Select approved Stable iOS build when Apple has processed it
       id: submission
       env:
         GH_TOKEN: ${{ github.token }}
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       run: |
-        ruby scripts/release-apple.rb submit-if-ready "$RUNNER_TEMP/release-manifest.json" "ios"
-    - name: Verify the build attached to the approved Stable version
-      if: ${{ !cancelled() && steps.submission.outputs.review_candidate != '' }}
-      uses: crmitchelmore/app-ci/actions/app-store-review-gate@809055ca03a363d0449a65d8647e2febfc6e349d # exact candidate gate
+        ruby scripts/release-apple.rb prepare-review "$RUNNER_TEMP/release-manifest.json" ios
+    - name: Submit and verify the exact candidate
+      if: steps.submission.outputs.review_candidate != ''
+      uses: ./.github/actions/submit-ios-review
       with:
-        app-id: ${{ fromJSON(steps.submission.outputs.review_candidate).app }}
-        platform: IOS
-        version: ${{ fromJSON(steps.submission.outputs.review_candidate).version }}
-        build: ${{ fromJSON(steps.submission.outputs.review_candidate).build }}
-        require: submitted
+        candidate: ${{ steps.submission.outputs.review_candidate }}
       env:
+        GH_TOKEN: ${{ github.token }}
+        APP_STORE_CONNECT_KEY_ID: B3BM4F88FJ
+        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         ASC_KEY_ID: B3BM4F88FJ
         ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
 'on':

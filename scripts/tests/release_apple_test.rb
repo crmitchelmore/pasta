@@ -249,15 +249,21 @@ class ReleaseAppleTest < Minitest::Test
     Dir.mktmpdir do |dir|
       output = File.join(dir, 'output')
       previous = ENV['GITHUB_OUTPUT']
+      previous_temp = ENV['RUNNER_TEMP']
       begin
         ENV['GITHUB_OUTPUT'] = output
-        refute gated(FakeClient.new, approved: false).submit_if_ready
+        ENV['RUNNER_TEMP'] = dir
+        refute gated(FakeClient.new, approved: false).prepare_review
         refute File.exist?(output)
-        assert gated(FakeClient.new).submit_if_ready
+        d = gated(FakeClient.new)
+        assert d.prepare_review
+        refute d.submitted
+        assert_equal 'stable-candidate-1', JSON.parse(File.read(File.join(dir, 'approved-ios-review.json'))).fetch('tag')
         assert_equal({'app'=>'6759037470','version'=>'3.2.0','build'=>'1000.0.1'},
           JSON.parse(File.read(output).delete_prefix('review_candidate=')))
       ensure
         ENV['GITHUB_OUTPUT'] = previous
+        ENV['RUNNER_TEMP'] = previous_temp
       end
     end
   end
@@ -346,14 +352,33 @@ class ReleaseAppleTest < Minitest::Test
   end
   def test_first_app_store_version_submits_without_whats_new
     client=SubmitClient.new; client.bundle_id=client.bundle_id.delete_suffix('.alpha')
-    client.conflict="Attribute 'whatsNew' cannot be edited at this time"
-    notes='Frozen notes'
-    manifest={'train'=>'stable','source'=>'a'*40,'tag'=>'stable-candidate-1','surfaces'=>{'ios'=>{'version'=>'3.2.0','build'=>'1000.0.1','notes'=>notes,'notesHash'=>Digest::SHA256.hexdigest(notes),'storeNotes'=>notes,'storeNotesHash'=>Digest::SHA256.hexdigest(notes)}}}
-    out, _ = capture_io { ApprovedDelivery.new(client:client,manifest:manifest,surface:'ios').submit }
-    assert_match(/What's New/, out)
+    ApprovedDelivery.new(client:client,manifest:stable_manifest,surface:'ios').submit
+    refute_includes client.patches, '/v1/appStoreVersionLocalizations/loc'
     assert_includes client.patches, '/v1/reviewSubmissions/review'
-    client=SubmitClient.new; client.bundle_id=client.bundle_id.delete_suffix('.alpha'); client.conflict='another resource is locked'
-    assert_raises(AppleAPI::ConflictError) { ApprovedDelivery.new(client:client,manifest:manifest,surface:'ios').submit }
+  end
+  def test_store_update_does_not_ignore_a_locked_whats_new
+    client=SubmitClient.new
+    client.conflict="Attribute 'whatsNew' cannot be edited at this time"
+    client.define_singleton_method(:list) do |path|
+      rows=super(path)
+      next rows unless path.include?('/appStoreVersions?')
+      rows + [{'id'=>'prior','attributes'=>{'platform'=>'IOS','versionString'=>'3.1.0','appVersionState'=>'READY_FOR_DISTRIBUTION'}}]
+    end
+    assert_raises(AppleAPI::ConflictError) { ApprovedDelivery.new(client:client,manifest:stable_manifest,surface:'ios').submit }
+    refute_includes client.patches, '/v1/reviewSubmissions/review'
+  end
+  def test_public_version_with_another_build_is_not_this_candidates_publication
+    client=SubmitClient.new
+    client.define_singleton_method(:list) do |path|
+      next [{'id'=>'v','attributes'=>{'platform'=>'IOS','versionString'=>'3.2.0','appVersionState'=>'READY_FOR_DISTRIBUTION'}}] if path.include?('/appStoreVersions?')
+      super(path)
+    end
+    client.define_singleton_method(:get) do |path|
+      next {'data'=>{'id'=>'other','attributes'=>{'version'=>'999'}}} if path == '/v1/appStoreVersions/v/build'
+      super(path)
+    end
+    out, _ = capture_io { gated(client).observe_publication }
+    assert_match(/not published: Apple attached build 999/, out)
   end
   class HeldVersionClient < SubmitClient
     HOLDER='aed18c8c-8be4-414a-acb1-f392e5f313e4'

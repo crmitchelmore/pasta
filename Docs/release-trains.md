@@ -80,7 +80,10 @@ the existing Sparkle feed and App Store remain Stable.
    downloads and verifies the live signed DMG. Publication gates only on the
    direct Mac surface. App Store submission is asynchronous: `release-apple.rb
    submit-if-ready` runs best-effort after publication and again from the hourly
-   Apple reconciler for the newest owner-approved candidate. It submits only once
+   Apple reconciler for the newest owner-approved candidate. Both paths use the
+   same `app-ci` check before changing a listing and verify the exact attached
+   build after submission. A different build in the queue is not success and
+   is never withdrawn. The version being in review is not approval. It submits only once
    the owner approval is recorded, the matching direct release is public and the
    Stable build is `VALID`, using `AFTER_APPROVAL`. Apple rejections are reported
    as warnings and never resubmitted automatically, including a rejected build

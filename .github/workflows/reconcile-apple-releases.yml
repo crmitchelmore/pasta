@@ -32,15 +32,14 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: B3BM4F88FJ
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: ruby scripts/reconcile-apple-releases.rb
-      - name: Verify the build attached to the approved Stable version
-        if: ${{ !cancelled() && steps.reconcile.outputs.review_candidate != '' }}
-        uses: crmitchelmore/app-ci/actions/app-store-review-gate@809055ca03a363d0449a65d8647e2febfc6e349d # exact candidate gate
+      - name: Submit and verify the exact candidate
+        if: steps.reconcile.outputs.review_candidate != ''
+        uses: ./.github/actions/submit-ios-review
         with:
-          app-id: ${{ fromJSON(steps.reconcile.outputs.review_candidate).app }}
-          platform: IOS
-          version: ${{ fromJSON(steps.reconcile.outputs.review_candidate).version }}
-          build: ${{ fromJSON(steps.reconcile.outputs.review_candidate).build }}
-          require: submitted
+          candidate: ${{ steps.reconcile.outputs.review_candidate }}
         env:
+          GH_TOKEN: ${{ github.token }}
+          APP_STORE_CONNECT_KEY_ID: B3BM4F88FJ
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_KEY_ID: B3BM4F88FJ
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
