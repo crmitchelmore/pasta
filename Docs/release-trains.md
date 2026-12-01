@@ -71,7 +71,8 @@ the existing Sparkle feed and App Store remain Stable.
    verified assets and processed App Store candidates. The Mac candidate builds
    first; the iOS candidate follows and its receipt is not required to publish. Stable builds are never
    assigned to TestFlight groups; only Alpha builds go to Internal Alpha and Public Alpha.
-   Run the shared `apple-store-preflight` skill on the source, signed Stable
+   Run the shared [apple-store-preflight skill](https://github.com/crmitchelmore/skills/tree/main/skills/apple-store-preflight)
+   on the source, signed Stable
    archive and listing; validate the reviewer's path before owner approval.
 4. Run **Publish Stable** with the candidate tag and the exact reviewed manifest
    SHA-256. Only the repository owner may approve. Changed notes/assets or a newer
