@@ -19,7 +19,8 @@ class SwiftBuildPathTests(unittest.TestCase):
         self.assertIn("runs-on: ${{ vars.PASTA_NATIVE_RUNNER || 'pasta-local' }}",
                       (workflows / "release.yml").read_text())
         ios = (workflows / "release-ios.yml").read_text()
-        self.assertEqual(ios.count("runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}"), 2)
+        self.assertEqual(ios.count("runs-on: ${{ (inputs.internal_only && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}"), 2)
+        self.assertEqual(ios.count("xcode-version: '27.2'"), 2)
         self.assertEqual(ios.count("xcode-version: '27.0'"), 2)
 
     def test_commands_preserve_pins_cache_architecture_and_guarded_scratch(self):
