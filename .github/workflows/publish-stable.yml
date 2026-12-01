@@ -173,7 +173,7 @@ jobs:
       run: |
         ruby scripts/release-apple.rb submit-if-ready "$RUNNER_TEMP/release-manifest.json" "ios"
     - name: Verify the build attached to the approved Stable version
-      if: steps.submission.outputs.review_candidate != ''
+      if: ${{ !cancelled() && steps.submission.outputs.review_candidate != '' }}
       uses: crmitchelmore/app-ci/actions/app-store-review-gate@809055ca03a363d0449a65d8647e2febfc6e349d # exact candidate gate
       with:
         app-id: ${{ fromJSON(steps.submission.outputs.review_candidate).app }}

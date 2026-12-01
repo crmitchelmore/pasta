@@ -33,7 +33,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: ruby scripts/reconcile-apple-releases.rb
       - name: Verify the build attached to the approved Stable version
-        if: steps.reconcile.outputs.review_candidate != ''
+        if: ${{ !cancelled() && steps.reconcile.outputs.review_candidate != '' }}
         uses: crmitchelmore/app-ci/actions/app-store-review-gate@809055ca03a363d0449a65d8647e2febfc6e349d # exact candidate gate
         with:
           app-id: ${{ fromJSON(steps.reconcile.outputs.review_candidate).app }}

@@ -376,6 +376,7 @@ module AppleRelease
       end
       return pending("App Store version is #{app_state}") if app_state && !SUBMITTABLE_STATES.include?(app_state)
       if version && already_reviewed?(version.fetch('id'), found.fetch('id'), platform)
+        request_review_readback
         puts "::warning::#{@surface} Stable #{@item['version']} build #{@item['build']} was already reviewed by Apple; reply and resubmit in App Store Connect, or approve a newer candidate"
         return false
       end
@@ -388,8 +389,8 @@ module AppleRelease
           return pending("prior App Store version #{occupied.dig('attributes','versionString')} is #{occupied.dig('attributes','appStoreState')}")
         end
       end
-      submit
       request_review_readback
+      submit
       true
     end
 
