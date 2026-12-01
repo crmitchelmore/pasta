@@ -55,6 +55,15 @@ class InternalIOSAlphaTest < Minitest::Test
     assert_empty @client.writes
   end
 
+  def test_reserved_internal_build_can_be_read_back_without_a_duplicate_upload
+    assert_equal({group_id: 'inside', skip_upload: false}, @delivery.upload_status)
+    @client.builds << @candidate
+    assert_equal({group_id: 'inside', skip_upload: true}, @delivery.upload_status)
+    @candidate['attributes']['buildAudienceType'] = 'APP_STORE_ELIGIBLE'
+    assert_raises(RuntimeError) { @delivery.upload_status }
+    assert_empty @client.writes
+  end
+
   def test_group_selection_rejects_missing_wrong_duplicate_or_automatic_groups
     all = @client.groups
     [[], [all.last], [all.first, all.first], [@client.group('inside', 'Internal Alpha', false)],

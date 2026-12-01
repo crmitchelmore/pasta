@@ -45,6 +45,17 @@ module InternalIOSAlpha
       internal_group_id
     end
 
+    def upload_status
+      group = internal_group_id
+      candidate = build
+      if candidate && (candidate.dig('attributes', 'buildAudienceType') != 'INTERNAL_ONLY' ||
+          %w[FAILED INVALID].include?(candidate.dig('attributes', 'processingState')) ||
+          candidate.dig('attributes', 'expired') == true)
+        raise 'Reserved build number exists without a usable internal-only build. Inspect before retrying.'
+      end
+      {group_id: group, skip_upload: !candidate.nil?}
+    end
+
     def assign(group_id, candidate)
       raise 'Internal Alpha configuration changed after preflight' unless group_id == internal_group_id
       attributes = candidate.fetch('attributes')
@@ -96,7 +107,11 @@ if $PROGRAM_NAME == __FILE__
   delivery = InternalIOSAlpha::Delivery.new(client: AppleRelease::Client.new, version: version, build: build)
   case action
   when 'preflight' then puts delivery.preflight
+  when 'upload-status'
+    File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') do |file|
+      delivery.upload_status.each { |key, value| file.puts("#{key}=#{value}") }
+    end
   when 'assign' then puts JSON.generate(delivery.assign(group, delivery.wait_for_build))
-  else abort 'Expected preflight or assign'
+  else abort 'Expected preflight, upload-status or assign'
   end
 end

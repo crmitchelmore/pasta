@@ -1,73 +1,33 @@
-# Private iOS Alpha delivery
+# Internal iOS Alpha for the iPhone Duo candidate
 
-This guarded entry point is for a single owner-approved TestFlight Internal Only
-build of the existing Pasta iOS app. No scheduled or dispatch workflow calls it.
-It does not allocate public manifests, publish a GitHub release, change group
-membership, configure testers, submit beta or App Store review, or touch the
-ordinary Alpha and Stable workers.
+The owner-authorized candidate adds `Config/InternalIOSAlpha.json`. Once main
+CI passes on the exact merged commit, the normal allocator reserves a build
+number in an immutable `internal-ios-build-N` tag. It creates no GitHub release
+and queues only the iOS signing and TestFlight worker. The public Alpha
+reconciler ignores that namespace. Subsequent commits on main inherit the
+public release hold while the marker remains. Remove the marker through a
+separate reviewed change after physical-device approval.
 
-## Commissioning
+The iOS worker selects Xcode 27.2 on GitHub's hosted `xcode-27` image, runs the
+native XCUITest suite on an iPhone Duo runtime at iOS 27.1 or later, and uses the
+existing Apple Distribution identity and App Store profile. Before upload it
+verifies the signed archive and SDK, reapplies the existing exact-source CI
+gate and sets Xcode's `testFlightInternalTestingOnly` option. The worker
+requires one existing, manually distributed **Internal Alpha** group and
+verifies Apple's `VALID` and `INTERNAL_ONLY` result and exclusive group
+assignment in the job summary. Public Alpha and Stable builds keep their
+normal toolchain and delivery paths.
 
-The owner must commission a private release job using the existing distribution
-identity, provisioning profile and App Store Connect authorization. Reserve its
-marketing version and build number against the shared release ledger before the
-job starts. The normal allocator and reconciler must never own that allocation.
-If merging a candidate would trigger its ordinary public Alpha, withhold the
-merge until the owner has arranged a source-specific exclusion from public
-publication. The exact candidate still needs the usual successful **main** CI
-run. A branch build, a locally signed archive, or a green run for a different
-SHA cannot authorize the upload.
+The [Pasta preflight host][hosted] reported the same image version that appears
+in the [runner inventory][inventory], with Xcode 27.2 and the Duo runtime.
+If a run is interrupted, investigate the reserved Apple build first. Rerun the
+same failed run after resolving the issue. A matching internal-only build is
+reused. An expired, rejected, externally eligible or ambiguous build fails
+closed. A held candidate never enters scheduled Public Alpha retries.
 
-GitHub's hosted [xcode-27 image inventory][runner] at revision
-`d032f159259e0f0f61f73fdbee28ef807035c7be` documents image `20261123.0387.2`,
-Xcode 27.2 `27B52`, iOS SDK 27.2, and an iPhone Duo on iOS 27.2. Select that
-Xcode with a job-scoped `DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer`.
-The script checks the archive SDK against the installed device SDK and
-verifies a booted iPhone Duo runtime at 27.1 or later. The image inventory
-is availability evidence. The [Pasta release preflight][hosted-run] used that
-same hosted image. The candidate still needs a successful job with 27.2 selected.
+The candidate is ready for Chris's physical-device validation once the build
+is visible in his existing TestFlight group. Use the
+[Duo device checklist](../PastaIOS/TESTING.md#iphone-duo-and-resizable-layouts).
 
-## Inputs and result
-
-Use the repo's normal signed Release archive procedure on a disposable
-checkout of the approved candidate, with the reserved version/build and the
-Alpha stamp and frozen iOS release notes. Keep the manifest private. It must
-contain `train: "alpha"`, `distribution: "internal-testflight-only"`, the full
-`source` SHA, and `surfaces.ios.version`, `surfaces.ios.build`, and
-`surfaces.ios.notesHash`. The build command must also use the usual profile,
-CloudKit Release compile flag and resolved dependencies. Retain a second clean
-checkout of the exact same source for native preflight.
-
-The already-authorized job supplies `APPLE_TEAM_ID`, `APP_STORE_CONNECT_KEY_ID`,
-`APP_STORE_CONNECT_ISSUER_ID`, `ASC_KEY_PATH`, its read-only GitHub API
-credentials, and the UDID of its own booted iPhone Duo in `SIM_UDID`.
-Run from the root of a trusted checkout containing the guard:
-
-```sh
-scripts/deliver-internal-ios-alpha.sh \
-  /private/staging/PastaIOS.xcarchive /private/staging/internal-manifest.json \
-  /private/staging/clean-source /private/staging/internal-receipt.json
-```
-
-The guard reruns the exact-source release gates and Duo XCUITest preflight.
-It verifies the signed archive, distribution profile, Alpha icon and release
-notes, production Push and CloudKit identity. It then creates an ephemeral
-export configuration with `testFlightInternalTestingOnly=true`, checks for an
-existing build number and confirms the existing, manually distributed
-`Internal Alpha` group. A pre-existing build stops the command. Any other
-internal group with automatic access also stops the command.
-
-After upload, the job waits for Apple's `VALID` and `INTERNAL_ONLY` readback
-and records the existing Internal Alpha group's exclusive assignment alongside
-the source, version, build and Apple build ID. Keep the receipt and its
-`.work` sibling private. A receipt marked `upload_attempted` requires
-read-only investigation of the existing Apple build before any retry.
-Chris's membership in the existing group and install on the physical device
-still require confirmation. On the device, check direct Copy on the outer
-display, list and detail on the inner display, and selection, search query and
-keyboard focus through fold and unfold. Repeat on both displays with Share
-open, landscape rotation, accessibility text sizes and VoiceOver. Inspect the
-vertical bars and fold/status areas, then narrow the app in multitasking.
-
-[runner]: https://github.com/actions/runner-images/blob/d032f159259e0f0f61f73fdbee28ef807035c7be/images/macos/xcode-27-arm64-Readme.md
-[hosted-run]: https://github.com/crmitchelmore/pasta/actions/runs/46328171179/job/141555105405
+[hosted]: https://github.com/crmitchelmore/pasta/actions/runs/46328171179/job/141555105405
+[inventory]: https://github.com/actions/runner-images/blob/d032f159259e0f0f61f73fdbee28ef807035c7be/images/macos/xcode-27-arm64-Readme.md
