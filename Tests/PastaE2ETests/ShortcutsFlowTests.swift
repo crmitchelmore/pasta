@@ -45,4 +45,34 @@ final class ShortcutsFlowTests: XCTestCase {
         XCTAssertEqual(try shortcuts.search("example", contentType: .url).count, 2)
         XCTAssertTrue(try shortcuts.search("nosuchthing").isEmpty)
     }
+
+    func testRepeatedSensitiveSaveUsesTheCurrentSharingChoice() throws {
+        for firstChoice in [true, false] {
+            let db = try DatabaseManager.inMemory()
+            let shortcuts = ClipboardHistoryShortcuts(database: db)
+            let card = "4242 4242 4242 4242"
+            let start = Date(timeIntervalSince1970: 1_000_000)
+
+            func save(_ choice: Bool, seconds: Int) throws -> ClipboardEntry {
+                try XCTUnwrap(shortcuts.save(card, syncSensitiveContent: choice,
+                                             timestamp: start.addingTimeInterval(Double(seconds))))
+            }
+
+            let first = try save(firstChoice, seconds: 0)
+            if firstChoice { try db.markSynced(ids: [first.id]) }
+
+            let second = try save(!firstChoice, seconds: 1)
+            let repeatSave = try save(!firstChoice, seconds: 2)
+            XCTAssertNotEqual(first.id, second.id)
+            XCTAssertEqual(repeatSave.id, second.id)
+            XCTAssertEqual(repeatSave.copyCount, 2)
+            XCTAssertEqual(repeatSave.allowsCloudUpload, !firstChoice)
+
+            let original = try XCTUnwrap(db.fetch(id: first.id))
+            XCTAssertEqual(original.copyCount, 1)
+            XCTAssertEqual(original.timestamp, start)
+            XCTAssertEqual(original.allowsCloudUpload, firstChoice)
+            XCTAssertEqual(try db.fetchUnsynced().map(\.id), firstChoice ? [] : [second.id])
+        }
+    }
 }
