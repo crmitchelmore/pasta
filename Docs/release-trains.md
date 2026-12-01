@@ -104,6 +104,12 @@ the existing Sparkle feed and App Store remain Stable.
 
 No Stable candidate is approved merely by merging this implementation.
 
+To check a queued candidate without running the reconciler, dispatch **Observe
+iOS App Review** on `main` with its Stable tag. It only reads Apple, even if the
+slot is editable. A different attached build fails the check and is named in the
+log. A passing run can still mean `WAITING_FOR_REVIEW`; use the reported Apple
+state to distinguish submission, approval and public release.
+
 ## Signing and CloudKit
 
 Stable signing secrets remain unchanged. iOS Alpha signs with the Stable
