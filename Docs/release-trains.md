@@ -71,7 +71,8 @@ the existing Sparkle feed and App Store remain Stable.
    verified assets and processed App Store candidates. The Mac candidate builds
    first; the iOS candidate follows and its receipt is not required to publish. Stable builds are never
    assigned to TestFlight groups; only Alpha builds go to Internal Alpha and Public Alpha.
-   Validate Stable archives and runtime separately before owner approval.
+   Run the shared `apple-store-preflight` skill on the source, signed Stable
+   archive and listing; validate the reviewer's path before owner approval.
 4. Run **Publish Stable** with the candidate tag and the exact reviewed manifest
    SHA-256. Only the repository owner may approve. Changed notes/assets or a newer
    candidate for the same version invalidate publication.
@@ -89,7 +90,11 @@ the existing Sparkle feed and App Store remain Stable.
    while Apple reviews Stable. If an earlier Stable version still occupies
    Apple's review or release slot, the next approved candidate reports pending
    without changing that submission; reconciliation resumes after Apple releases
-   the slot.
+   the slot. Both submission paths run the pinned `app-ci` review gate when
+   a submission is attempted or the candidate version is no longer editable.
+   It checks the build actually attached in App Store Connect. A rejection or
+   different build fails readback rather than being reported as in review;
+   `WAITING_FOR_REVIEW` is not approval.
 
 No Stable candidate is approved merely by merging this implementation.
 

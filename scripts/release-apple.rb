@@ -368,7 +368,8 @@ module AppleRelease
       platform = @surface == 'ios' ? 'IOS' : 'MAC_OS'
       versions = @client.list("/v1/apps/#{@app}/appStoreVersions?limit=200").select { |v| v.dig('attributes','platform') == platform }
       version = versions.find { |v| v.dig('attributes','versionString') == @item['version'] }
-      app_state = version&.dig('attributes','appStoreState')
+      app_state = version&.dig('attributes','appVersionState') || version&.dig('attributes','appStoreState')
+      request_review_readback if app_state && !SUBMITTABLE_STATES.include?(app_state)
       if HALTED_STATES.include?(app_state)
         puts "::warning::#{@surface} Stable #{@item['version']} is #{app_state}; resolve it in App Store Connect"
         return false
@@ -388,7 +389,14 @@ module AppleRelease
         end
       end
       submit
+      request_review_readback
       true
+    end
+
+    def request_review_readback
+      return unless ENV['GITHUB_OUTPUT']
+      candidate = {app: @app, version: @item.fetch('version'), build: @item.fetch('build')}
+      File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |out| out.puts("review_candidate=#{JSON.generate(candidate)}") }
     end
 
     REVIEWED_SUBMISSION_STATES = %w[UNRESOLVED_ISSUES COMPLETE].freeze

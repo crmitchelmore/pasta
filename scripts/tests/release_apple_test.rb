@@ -240,6 +240,22 @@ class ReleaseAppleTest < Minitest::Test
         next [{'id'=>'v','attributes'=>{'platform'=>'IOS','versionString'=>'3.2.0','appStoreState'=>state}}] if path.include?('/appStoreVersions')
         super(path)
       end
+      def test_readback_uses_approved_candidate_only_after_the_submission_gates
+        Dir.mktmpdir do |dir|
+          output = File.join(dir, 'output')
+          previous = ENV['GITHUB_OUTPUT']
+          begin
+            ENV['GITHUB_OUTPUT'] = output
+            refute gated(FakeClient.new, approved: false).submit_if_ready
+            refute File.exist?(output)
+            assert gated(FakeClient.new).submit_if_ready
+            assert_equal({'app'=>'6759037470','version'=>'3.2.0','build'=>'1000.0.1'},
+              JSON.parse(File.read(output).delete_prefix('review_candidate=')))
+          ensure
+            ENV['GITHUB_OUTPUT'] = previous
+          end
+        end
+      end
       d=gated(client)
       refute d.submit_if_ready, state
       refute d.submitted, state
