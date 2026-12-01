@@ -140,14 +140,17 @@ final class PastaIOSUITests: PastaUITestCase {
         device.orientation = .portrait
         XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Returning to portrait lost the entry")
 
-        if !row.isHittable {
-            // A compact split view shows the same detail as a pushed screen.
+        // The captured text is also visible in the detail. Use the actual
+        // History row to decide whether the sidebar is on screen.
+        let historyRow = element("history.row")
+        if !historyRow.isHittable {
             let back = detailBar.buttons.element(boundBy: 0)
             XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
             back.tap()
         }
-        XCTAssertTrue(app.navigationBars["Clipboard History"].waitForExistence(timeout: Self.uiTimeout),
+        XCTAssertTrue(historyRow.waitForExistence(timeout: Self.uiTimeout),
                       "History must remain visible beside the detail or after going back")
+        XCTAssertTrue(historyRow.isHittable, "The History row must be visible and usable")
 
         openTab("Settings", expecting: "settings.list")
         XCTAssertEqual(element("settings.entryCount").label, "1", "One clipboard capture must produce exactly one stored entry")
