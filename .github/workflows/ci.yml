@@ -546,11 +546,14 @@ jobs:
           restore-keys: |
             ios-e2e-${{ runner.os }}-
 
-      - name: Create iPhone simulator
-        run: scripts/ci-ios-e2e.sh create-simulator
+      - name: Start iPhone simulator
+        run: scripts/ci-ios-e2e.sh start-simulator
 
       - name: Resolve Swift packages
         run: scripts/ci-ios-e2e.sh resolve
+
+      - name: Wait for iPhone simulator
+        run: scripts/ci-ios-e2e.sh wait-for-simulator
 
       - name: Build for testing
         run: scripts/ci-ios-e2e.sh build-for-testing

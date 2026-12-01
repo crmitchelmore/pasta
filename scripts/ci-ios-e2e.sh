@@ -6,7 +6,7 @@
 # handed between steps through $GITHUB_ENV when running under Actions and
 # through $STATE_DIR/sim-udid otherwise.
 #
-# Usage: scripts/ci-ios-e2e.sh <create-simulator|resolve|verify-release-settings|build-for-testing|test|summarise|diagnostics|cleanup|all>
+# Usage: scripts/ci-ios-e2e.sh <create-simulator|start-simulator|wait-for-simulator|resolve|verify-release-settings|build-for-testing|test|summarise|diagnostics|cleanup|all>
 #
 # Environment (defaults match ci.yml):
 #   PROJECT        PastaIOS/PastaIOS.xcodeproj
@@ -52,7 +52,7 @@ destination() {
   fi
 }
 
-cmd_create_simulator() {
+cmd_start_simulator() {
   # The XCUITest keyboard needs the software keyboard; a "connected"
   # hardware keyboard makes typeText fail with no keyboard focus.
   defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
@@ -71,9 +71,18 @@ cmd_create_simulator() {
     echo "udid=$UDID" >> "$GITHUB_OUTPUT"
   fi
   xcrun simctl boot "$UDID"
-  xcrun simctl bootstatus "$UDID" -b
-  echo "==> Booted $SIM_NAME ($UDID)"
   SIM_UDID="$UDID"
+}
+
+cmd_wait_for_simulator() {
+  : "${SIM_UDID:?Start the simulator before waiting for it}"
+  xcrun simctl bootstatus "$SIM_UDID" -b
+  echo "==> Booted $SIM_NAME ($SIM_UDID)"
+}
+
+cmd_create_simulator() {
+  cmd_start_simulator
+  cmd_wait_for_simulator
 }
 
 cmd_resolve() {
@@ -296,6 +305,8 @@ cmd_cleanup() {
 
 case "${1:-}" in
   create-simulator) cmd_create_simulator ;;
+  start-simulator) cmd_start_simulator ;;
+  wait-for-simulator) cmd_wait_for_simulator ;;
   resolve)          cmd_resolve ;;
   verify-release-settings) cmd_verify_release_settings ;;
   build-for-testing) cmd_build_for_testing ;;
@@ -315,7 +326,7 @@ case "${1:-}" in
     exit "$STATUS"
     ;;
   *)
-    echo "usage: $0 <create-simulator|resolve|verify-release-settings|build-for-testing|test|summarise|diagnostics|cleanup|all>" >&2
+    echo "usage: $0 <create-simulator|start-simulator|wait-for-simulator|resolve|verify-release-settings|build-for-testing|test|summarise|diagnostics|cleanup|all>" >&2
     exit 2
     ;;
 esac

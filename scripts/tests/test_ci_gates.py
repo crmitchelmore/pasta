@@ -84,6 +84,36 @@ sys.exit(int(os.environ.get('MOCK_RESULT_EXIT', '0')))
             self.assertNotEqual(result.returncode, 0, output)
         return output
 
+    def test_split_simulator_boot_preserves_readiness_and_legacy_create(self):
+        self.executable("defaults", "pass")
+        self.executable("xcrun", """
+import json, os, sys
+from pathlib import Path
+with (Path(os.environ['STATE_DIR']) / 'commands').open('a') as log:
+    print(' '.join(sys.argv[1:]), file=log)
+if sys.argv[2] == 'list':
+    print(json.dumps({'runtimes': [{'platform': 'iOS', 'isAvailable': True,
+        'version': '27.0', 'identifier': 'mock-runtime', 'supportedDeviceTypes': [
+        {'productFamily': 'iPhone', 'name': 'iPhone 17', 'identifier': 'mock-device'}]}]}))
+elif sys.argv[2] == 'create':
+    print('created-id')
+elif sys.argv[2] == 'bootstatus':
+    sys.exit(int(os.environ.get('BOOT_EXIT', '0')))
+""")
+        def run(command, success=True, **env):
+            self.run_script('ci-ios-e2e.sh', command, success=success, SIM_UDID='',
+                            GITHUB_ENV='', GITHUB_OUTPUT='', **env)
+
+        commands = Path(self.env['STATE_DIR']) / 'commands'
+        run('start-simulator')
+        self.assertEqual(commands.read_text().splitlines()[-1], 'simctl boot created-id')
+        self.assertNotIn('bootstatus', commands.read_text())
+        run('wait-for-simulator', success=False, BOOT_EXIT='1')
+        self.assertEqual(commands.read_text().splitlines()[-1], 'simctl bootstatus created-id -b')
+        run('create-simulator')
+        self.assertEqual(commands.read_text().splitlines()[-2:],
+                         ['simctl boot created-id', 'simctl bootstatus created-id -b'])
+
     def test_successful_build_and_nonempty_test_run_pass(self):
         self.run_script('ci-ios-e2e.sh', 'build-for-testing', success=True)
         output = self.run_script('ci-ios-e2e.sh', 'test', success=True)
