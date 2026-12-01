@@ -100,7 +100,7 @@ class ReleaseAppleTest < Minitest::Test
     assert_equal AppleRelease::BETA_APP_DESCRIPTION, client.post_bodies[index].dig(:data, :attributes, :description)
     assert_equal AppleRelease::BETA_FEEDBACK_EMAIL, client.post_bodies[index].dig(:data, :attributes, :feedbackEmail)
     assert_equal AppleRelease::BETA_MARKETING_URL, client.post_bodies[index].dig(:data, :attributes, :marketingUrl)
-    assert_equal AppleRelease::BETA_PRIVACY_POLICY_URL, client.post_bodies[index].dig(:data, :attributes, :privacyPolicyUrl)
+    assert_equal 'https://pasta-app.com/privacy', client.post_bodies[index].dig(:data, :attributes, :privacyPolicyUrl)
     build_localization = client.post_bodies.find.with_index do |body, body_index|
       client.posts[body_index] == '/v1/betaBuildLocalizations'
     end

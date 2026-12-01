@@ -39,7 +39,9 @@ rebuilt with current workflows. An iOS receipt still processing or awaiting
 beta review counts as delivered: the hourly Apple reconciler advances it, so the
 Alpha workflow is not redispatched while Apple reviews. Before submission the Pasta app's Beta App
 Review contact is filled from App Store Connect (its Test Information, else its App
-Store review contact); no contact data is committed.
+Store review contact); no contact data is committed. TestFlight's privacy policy
+URL is [Pasta's published privacy policy](https://pasta-app.com/privacy), the same
+page linked in iOS Settings. This does not change the public App Store listing.
 
 TestFlight groups on the Pasta app (names are fixed in `scripts/release-apple.rb`):
 

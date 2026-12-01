@@ -13,7 +13,7 @@ module AppleRelease
   BETA_BUILD_LOCALE = 'en-US'
   BETA_FEEDBACK_EMAIL = 'support@pasta-app.com'
   BETA_MARKETING_URL = 'https://pasta-app.com'
-  BETA_PRIVACY_POLICY_URL = 'https://github.com/crmitchelmore/pasta/blob/main/SECURITY.md'
+  BETA_PRIVACY_POLICY_URL = 'https://pasta-app.com/privacy'
   # TestFlight groups on the main Pasta app record. Alpha builds go to the
   # external (public link) group after Beta App Review; the optional internal
   # group receives them as soon as Apple has processed the build.
