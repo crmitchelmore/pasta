@@ -47,8 +47,12 @@ extension DatabaseManager {
                 if deduplicate {
                     if let existingID: String = try String.fetchOne(
                         db,
-                        sql: "SELECT id FROM \(ClipboardEntry.databaseTableName) WHERE contentHash = ? LIMIT 1",
-                        arguments: [contentHash]
+                        // A later capture can have a different iCloud policy for the same content.
+                        sql: """
+                        SELECT id FROM \(ClipboardEntry.databaseTableName)
+                        WHERE contentHash = ? AND cloudSyncAllowed = ? LIMIT 1
+                        """,
+                        arguments: [contentHash, entry.cloudSyncAllowed]
                     ) {
                         // isSynced = 0: the canonical record's copyCount changed,
                         // so it must be uploaded again.
