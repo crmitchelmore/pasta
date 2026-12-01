@@ -88,3 +88,16 @@ test('a verified Alpha interrupted before publication is repaired, not rebuilt',
  assert.equal(alphaPublicationPending({draft:false},null,manifest),true);
  assert.equal(alphaPublicationPending({draft:true},{build:'202610080900'},manifest),true);
 });
+
+test('internal iOS manifests use a separate namespace and reserve shared build numbers',()=>{
+ const entry={version:'1.10.1',build:'1056',baseline:prior,notes:'Frozen',notesHash:digest('Frozen'),storeNotes:'Short',storeNotesHash:digest('Short')};
+ const manifest={schema:1, train:'alpha', distribution:'internal-testflight-only', tag:'internal-ios-build-55',
+   source, ordinal:55, dependenciesHash:digest('lock'), build:'202612011545',
+   surfaces:{'mac-direct':{...entry,build:'202612011545'},ios:entry}};
+ assert.equal(validateManifest(manifest),manifest);
+ assert.throws(()=>validateManifest({...manifest,tag:'alpha-build-55'}),/mismatch/);
+ assert.throws(()=>validateManifest({...manifest,distribution:undefined}),/mismatch/);
+ assert.throws(()=>validateManifest({...manifest,train:'stable'}),/distribution/);
+ assert.equal(nextAllocation([manifest],'alpha').iosBuild,'1057');
+ assert.equal(nextAllocation([manifest],'stable').iosBuild,'1057');
+});

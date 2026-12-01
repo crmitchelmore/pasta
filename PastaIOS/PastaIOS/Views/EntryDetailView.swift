@@ -34,7 +34,6 @@ struct EntryDetailView: View {
     // the full image on every re-render, such as the copy toast.
     @State private var imageState: ImageState
     @State private var showCopiedFeedback = false
-    @State private var showShareSheet = false
     @State private var detectedItems: [MetadataParser.ExtractedValue] = []
     @State private var detectedItemLimit = 100
     @State private var hasMoreDetectedItems = false
@@ -52,10 +51,12 @@ struct EntryDetailView: View {
                 HStack(spacing: 12) {
                     Image(systemName: entry.contentType.iconName)
                         .font(.title2)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(entry.contentType.tintColor)
                         .frame(width: 44, height: 44)
                         .background(entry.contentType.tintColor.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(entry.isMixedContent ? "Mixed \u{00b7} \(entry.contentType.displayName)" : entry.contentType.displayName)
@@ -98,6 +99,8 @@ struct EntryDetailView: View {
                                     copyToClipboard(item.value)
                                 } label: {
                                     Image(systemName: "doc.on.doc")
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Copy \(item.type.displayName)")
                             }
@@ -120,18 +123,22 @@ struct EntryDetailView: View {
                 Button {
                     copyToClipboard()
                 } label: {
-                    Image(systemName: showCopiedFeedback ? "checkmark" : "doc.on.doc")
+                    Label("Copy Entry", systemImage: showCopiedFeedback ? "checkmark" : "doc.on.doc")
                 }
+                .accessibilityIdentifier("detail.copy")
 
                 ShareLink(item: entry.content) {
-                    Image(systemName: "square.and.arrow.up")
+                    Label("Share Entry", systemImage: "square.and.arrow.up")
                 }
+                .accessibilityIdentifier("detail.share")
             }
         }
         .overlay {
             if showCopiedFeedback {
                 copiedToast
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: showCopiedFeedback)
@@ -292,6 +299,7 @@ struct EntryDetailView: View {
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
+        AccessibilityNotification.Announcement("Copied to clipboard").post()
         showCopiedFeedback = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             showCopiedFeedback = false

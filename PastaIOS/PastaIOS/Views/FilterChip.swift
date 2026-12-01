@@ -32,6 +32,8 @@ struct FilterChip: View {
             .background(isSelected ? (tintColor ?? Color.accentColor) : Color(.systemGray5))
             .foregroundStyle(isSelected ? .white : .primary)
             .clipShape(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)\(count.map { ", \($0) items" } ?? "")")

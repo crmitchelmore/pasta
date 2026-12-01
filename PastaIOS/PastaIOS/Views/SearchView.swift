@@ -4,6 +4,7 @@ import PastaSync
 
 struct SearchView: View {
     @EnvironmentObject var appState: AppState
+    @Binding var selection: UUID?
     @State private var searchText = ""
     @State private var selectedFilter: ContentType?
     @State private var mixedOnly = false
@@ -13,7 +14,7 @@ struct SearchView: View {
     @State private var availableTypes: [ContentType] = []
 
     var body: some View {
-        List {
+        List(selection: $selection) {
             filterChips
 
             if searchText.isEmpty {
@@ -22,14 +23,14 @@ struct SearchView: View {
                 noResultsView
             } else {
                 ForEach(results, id: \.id) { entry in
-                    NavigationLink(destination: EntryDetailView(entry: entry)) {
+                    NavigationLink(value: entry.id) {
                         EntryRowView(entry: entry)
                     }
                     .accessibilityIdentifier("search.row")
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.sidebar)
         .accessibilityIdentifier("search.list")
         .navigationTitle("Search")
         .searchable(
