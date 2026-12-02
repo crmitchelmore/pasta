@@ -86,15 +86,16 @@ class PastaUITestCase: XCTestCase {
             let bottom = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
             let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
             bottom.press(forDuration: 0.03, thenDragTo: center)
-            if !waitForBackground(timeout: 2), app.state == .runningForeground {
-                let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-                settings.activate()
-                systemSettings = settings
-            }
+        }
+        if !waitForBackground(timeout: 2), app.state == .runningForeground {
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            systemSettings = settings
         }
         defer { systemSettings?.terminate() }
-        XCTAssertTrue(waitForBackground(timeout: Self.uiTimeout),
-                      "Pasta did not move to the background", file: file, line: line)
+        let didBackground = waitForBackground(timeout: Self.uiTimeout)
+        XCTAssertTrue(didBackground, "Pasta did not move to the background (state: \(app.state.rawValue))",
+                      file: file, line: line)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout),
                       "Pasta did not return to the foreground", file: file, line: line)
