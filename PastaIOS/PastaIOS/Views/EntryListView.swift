@@ -68,11 +68,13 @@ struct EntryListView: View {
                                 copyButton(for: entry)
                             }
                             .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
+                                // Let the completed database write drive row removal.
+                                Button {
                                     Task { await appState.deleteEntries(ids: [entry.id]) }
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                         }
                     }

@@ -141,7 +141,8 @@ final class PastaIOSUITests: PastaUITestCase {
         // History row to decide whether the sidebar is on screen.
         let historyRow = element("history.row")
         if !historyRow.isHittable {
-            let back = detailBar.buttons.element(boundBy: 0)
+            let verticalBack = app.toolbars.buttons["BackButton"].firstMatch
+            let back = verticalBack.exists ? verticalBack : detailBar.buttons.firstMatch
             XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
             back.tap()
         }
