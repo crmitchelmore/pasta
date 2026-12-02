@@ -63,23 +63,37 @@ class PastaUITestCase: XCTestCase {
         if tab.exists { return tab }
 
         // iPhone Duo exposes the same system destinations in a vertical toolbar.
-        let symbols = ["History": "clock.arrow.circlepath", "Search": "magnifyingglass", "Settings": "gear"]
-        return app.toolbars.buttons.matching(
-            NSPredicate(format: "label == %@ AND identifier == %@", title, symbols[title] ?? "")
-        ).firstMatch
+        return app.toolbars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
     private var historyDestination: XCUIElement {
-        app.buttons.matching(NSPredicate(
-            format: "label == %@ AND (identifier == %@ OR identifier == %@ OR identifier == %@)",
-            "History", "clock.arrow.circlepath", "History", ""
-        )).firstMatch
+        app.buttons.matching(NSPredicate(format: "label == %@", "History")).firstMatch
     }
 
     var mainDestinationVisible: Bool { historyDestination.exists }
 
     func waitForMainDestination(timeout: TimeInterval) -> Bool {
         historyDestination.waitForExistence(timeout: timeout)
+    }
+
+    func reactivateAfterBackgrounding(file: StaticString = #filePath, line: UInt = #line) {
+        // Activate another app to leave the foreground on both iPhone layouts.
+        let systemSettings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        systemSettings.activate()
+        XCTAssertTrue(systemSettings.wait(for: .runningForeground, timeout: Self.uiTimeout),
+                      "System Settings did not come to the foreground", file: file, line: line)
+        let background = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                let state = (object as? XCUIApplication)?.state
+                return state == .runningBackground || state == .runningBackgroundSuspended
+            },
+            object: app
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [background], timeout: Self.uiTimeout), .completed,
+                       "Pasta did not move to the background", file: file, line: line)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout),
+                      "Pasta did not return to the foreground", file: file, line: line)
     }
 
     // MARK: - Assertions

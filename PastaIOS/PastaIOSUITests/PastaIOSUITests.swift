@@ -63,19 +63,16 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(element("search.emptyPrompt").exists, "Empty search must show its prompt")
 
         openTab("Settings", expecting: "settings.list")
-        XCTAssertEqual(element("settings.entryCount").label, "0")
         // Completed onboarding is not permission to upload clipboard history.
         XCTAssertTrue(element("settings.iCloudStatus").label.contains("Off"))
+        assertEntryCount("0", "A fresh install must have no stored entries")
         let version = element("settings.version")
         revealSettingsRow(version)
         XCTAssertTrue(version.waitForExistence(timeout: Self.uiTimeout), "Version row missing")
         XCTAssertFalse(version.label.isEmpty, "Version row is blank")
 
         // Backgrounding and re-activating re-runs sync + clipboard capture.
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.uiTimeout), "App did not move to the background")
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout), "App did not return to the foreground")
+        reactivateAfterBackgrounding()
         XCTAssertTrue(waitForMainDestination(timeout: Self.uiTimeout), "History destination missing after re-activation")
 
         // Relaunch without the skip hook: completed onboarding must persist.
@@ -184,7 +181,7 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(app.staticTexts[replacementURL].waitForExistence(timeout: Self.uiTimeout), "Replacement URL was not captured")
         XCTAssertTrue(app.staticTexts["URL"].firstMatch.exists, "Captured URL must be labelled URL, not Text")
         openTab("Settings", expecting: "settings.list")
-        XCTAssertEqual(element("settings.entryCount").label, "2", "Relaunch must retain the first entry and capture the replacement once")
+        assertEntryCount("2", "Relaunch must retain the first entry and capture the replacement once")
         openTab("History", expecting: "history.list")
         let urlRow = app.staticTexts[replacementURL].firstMatch
         urlRow.swipeLeft()
@@ -193,7 +190,7 @@ final class PastaIOSUITests: PastaUITestCase {
         delete.tap()
         XCTAssertTrue(waitForDisappearance(of: urlRow), "Deleted entry is still listed")
         openTab("Settings", expecting: "settings.list")
-        XCTAssertEqual(element("settings.entryCount").label, "1", "Delete must remove exactly one stored entry")
+        assertEntryCount("1", "Delete must remove exactly one stored entry")
         openTab("Search", expecting: "search.list")
         search(for: token)
         let match = app.staticTexts[content]
@@ -302,10 +299,7 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertFalse(failure.label.contains("Sync complete"))
         assertEntryCount("1", "Retry must retain offline clipboard history")
 
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.uiTimeout))
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout))
+        reactivateAfterBackgrounding()
         openTab("History", expecting: "history.list")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", token))
             .firstMatch.waitForExistence(timeout: Self.uiTimeout), "Retry and re-activation must keep offline history")
@@ -483,6 +477,7 @@ final class PastaIOSUITests: PastaUITestCase {
     private func assertEntryCount(_ expected: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
         let count = element("settings.entryCount")
         revealSettingsRow(count)
+        XCTAssertTrue(count.exists && count.isHittable, "Local Entries count is not reachable", file: file, line: line)
         XCTAssertEqual(count.label, expected, message, file: file, line: line)
     }
 
