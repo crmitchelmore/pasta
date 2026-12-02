@@ -31,7 +31,7 @@ final class PastaIOSUITests: PastaUITestCase {
             "Onboarding did not appear on first launch (app state: \(app.state.rawValue))"
         )
         XCTAssertEqual(title.label, "Welcome to Pasta", "First launch must show the welcome flow, not the replay")
-        XCTAssertFalse(tabBar.exists, "Tab bar visible while onboarding is showing")
+        XCTAssertFalse(mainDestinationVisible, "History destination visible while onboarding is showing")
         tapOnboardingPrimaryButton()
 
         waitForMainUI()
@@ -76,7 +76,7 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.uiTimeout), "App did not move to the background")
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout), "App did not return to the foreground")
-        XCTAssertTrue(tabBar.waitForExistence(timeout: Self.uiTimeout), "Tab bar missing after re-activation")
+        XCTAssertTrue(waitForMainDestination(timeout: Self.uiTimeout), "History destination missing after re-activation")
 
         // Relaunch without the skip hook: completed onboarding must persist.
         relaunch(skipOnboarding: false)

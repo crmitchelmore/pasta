@@ -70,7 +70,7 @@ if(command === 'allocate' || command === 'prepare') {
     const source=alpha?.source ?? required('source');
     const proof=ci(source);
     const internal=train === 'alpha' && sourceHasInternalHold(source);
-    if (internal && git('log','-1','--first-parent','--diff-filter=A','--format=%H',source,'--',internalHold) !== source) {
+    if (internal && git('log','-1','--first-parent','--format=%H',source,'--',internalHold) !== source) {
         console.log('Public Alpha is held during iPhone Duo device validation.');
         process.exit(0);
     }

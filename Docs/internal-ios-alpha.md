@@ -5,7 +5,8 @@ CI passes on the exact merged commit, the normal allocator reserves a build
 number in an immutable `internal-ios-build-N` tag. It creates no GitHub release
 and queues only the iOS signing and TestFlight worker. The public Alpha
 reconciler ignores that namespace. Subsequent commits on main inherit the
-public release hold while the marker remains. Remove the marker through a
+public release hold while the marker remains. A reviewed update to the marker
+selects a replacement private candidate and reserves a fresh build number. Remove the marker through a
 separate reviewed change after physical-device approval.
 
 The iOS worker selects Xcode 27.2 on GitHub's hosted `xcode-27` image, runs the
