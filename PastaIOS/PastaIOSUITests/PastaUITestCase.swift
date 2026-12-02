@@ -58,10 +58,28 @@ class PastaUITestCase: XCTestCase {
         return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    var tabBar: XCUIElement { app.tabBars.firstMatch }
-
     func tabButton(_ title: String) -> XCUIElement {
-        tabBar.buttons[title]
+        let tab = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        if tab.exists { return tab }
+
+        // iPhone Duo exposes the same system destinations in a vertical toolbar.
+        let symbols = ["History": "clock.arrow.circlepath", "Search": "magnifyingglass", "Settings": "gear"]
+        return app.toolbars.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", title, symbols[title] ?? "")
+        ).firstMatch
+    }
+
+    private var historyDestination: XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "label == %@ AND (identifier == %@ OR identifier == %@ OR identifier == %@)",
+            "History", "clock.arrow.circlepath", "History", ""
+        )).firstMatch
+    }
+
+    var mainDestinationVisible: Bool { historyDestination.exists }
+
+    func waitForMainDestination(timeout: TimeInterval) -> Bool {
+        historyDestination.waitForExistence(timeout: timeout)
     }
 
     // MARK: - Assertions
@@ -69,10 +87,10 @@ class PastaUITestCase: XCTestCase {
     /// Waits for the main tab UI to appear and asserts the process is still in
     /// the foreground. Fails fast with the app's state if it terminated.
     func waitForMainUI(file: StaticString = #filePath, line: UInt = #line) {
-        let appeared = tabBar.waitForExistence(timeout: Self.launchTimeout)
+        let appeared = waitForMainDestination(timeout: Self.launchTimeout)
         XCTAssertTrue(
             appeared,
-            "Main tab bar did not appear within \(Self.launchTimeout)s (app state: \(app.state.rawValue))",
+            "History destination did not appear within \(Self.launchTimeout)s (app state: \(app.state.rawValue))",
             file: file,
             line: line
         )
