@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommits } from './release-notes-lib.mjs';
-import { digest, validateManifest, surfaces, notesFor, notesHTML, nextAllocation, canAdvance, newestReconcileSource, receiptDelivered, receiptNeedsRebuild, stableGateSurfaces, alphaPublicationPending, assertStableVersionAdvance, alphaIOSVersion } from './release-train-lib.mjs';
+import { digest, validateManifest, surfaces, notesFor, notesHTML, nextAllocation, canAdvance, newestReconcileSource, receiptDelivered, receiptNeedsRebuild, stableGateSurfaces, alphaPublicationPending, assertStableVersionAdvance, alphaIOSVersion, internalIOSDistribution, releaseTagPrefix } from './release-train-lib.mjs';
 
 const repo = process.env.GITHUB_REPOSITORY ?? 'crmitchelmore/pasta';
 const run = runReleaseCommand;
@@ -19,8 +19,13 @@ const json = path => JSON.parse(readFileSync(path,'utf8'));
 const save = (name, value) => { const path=join(temp,name); writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value,null,2)+'\n'); return path; };
 const api = path => JSON.parse(gh('api', path));
 const releases = () => JSON.parse(gh('api','--paginate','--slurp',`repos/${repo}/releases?per_page=100`)).flat();
-function manifestFor(tag) {
-    if (!/^(alpha-build|stable-candidate)-[1-9][0-9]*$/.test(tag)) throw Error('Invalid manifest tag');
+const internalHold = 'Config/InternalIOSAlpha.json';
+function sourceHasInternalHold(source) {
+    return git('ls-tree', '--name-only', source, '--', internalHold) === internalHold;
+}
+function manifestFor(tag, allowInternal = false) {
+    if (allowInternal ? !/^(alpha-build|stable-candidate|internal-ios-build)-[1-9][0-9]*$/.test(tag)
+                      : !/^(alpha-build|stable-candidate)-[1-9][0-9]*$/.test(tag)) throw Error('Invalid manifest tag');
     const annotation=git('for-each-ref','--format=%(contents)',`refs/tags/${tag}`);
     const manifest=validateManifest(JSON.parse(annotation));
     if(manifest.tag !== tag || git('rev-parse',`${tag}^{commit}`) !== manifest.source) throw Error('Manifest/tag source mismatch');
@@ -64,6 +69,12 @@ if(command === 'allocate' || command === 'prepare') {
     const alpha=train === 'stable' ? manifestFor(required('alpha')) : null;
     const source=alpha?.source ?? required('source');
     const proof=ci(source);
+    const internal=train === 'alpha' && sourceHasInternalHold(source);
+    if (internal && git('log','-1','--first-parent','--format=%H',source,'--',internalHold) !== source) {
+        console.log('Public Alpha is held during iPhone Duo device validation.');
+        process.exit(0);
+    }
+    const distribution=internal ? internalIOSDistribution : undefined;
     if(alpha) {
         if(alpha.train !== 'alpha') throw Error('Select an Alpha build');
         const release=all.find(r=>r.tag_name===alpha.tag);
@@ -77,26 +88,26 @@ if(command === 'allocate' || command === 'prepare') {
             throw Error(asset ? `Selected Alpha is not verified: ${surface}` : `Selected Alpha has no delivery receipt: ${surface}`);
         }
     }
-    const tagNames=git('tag','--list','alpha-build-*','stable-candidate-*').split('\n').filter(Boolean);
+    const tagNames=git('tag','--list','alpha-build-*','stable-candidate-*','internal-ios-build-*').split('\n').filter(Boolean);
     // Annotated tags are the durable allocation ledger, including a crash
     // between pushing a tag and creating its draft GitHub release. Both trains
     // are read because iOS build numbers share one App Store Connect record.
-    const ledger=tagNames.map(tag=>manifestFor(tag));
+    const ledger=tagNames.map(tag=>manifestFor(tag,true));
     const manifests=ledger.filter(m=>m.train === train);
     if(train === 'alpha') {
-        const same=manifests.filter(m=>m.source === source).sort((a,b)=>b.ordinal-a.ordinal)[0];
+        const same=manifests.filter(m=>m.source === source && m.distribution === distribution).sort((a,b)=>b.ordinal-a.ordinal)[0];
         if(same && option('rebuild','false') !== 'true') {
-            ensureRelease(same,all); output('tag',same.tag); output('source',source); process.exit(0);
+            if(!internal) ensureRelease(same,all); output('tag',same.tag); output('source',source); process.exit(0);
         }
     }
     const {iosBuild,...allocation}=nextAllocation(ledger,train);
-    const tag=`${train === 'alpha'?'alpha-build':'stable-candidate'}-${allocation.ordinal}`;
+    const tag=`${releaseTagPrefix(train,distribution)}-${allocation.ordinal}`;
     const config=json('Config/ReleasePipeline.json');
     const versions=train === 'alpha'
         ? {mac:config.versions.mac,ios:alphaIOSVersion(config.versions.ios,ledger.filter(m=>m.train === 'stable').map(m=>m.surfaces.ios.version))}
         : {mac:required('mac-version'),ios:required('ios-version')};
-    const toolchains = {ios: 'Xcode 27.0', mac: 'Xcode 26.3'};
-    const manifest={schema:1,train,tag,source,...allocation,createdAt:new Date().toISOString(),ci:proof,
+    const toolchains = {ios: internal ? 'Xcode 27.2' : 'Xcode 27.0', mac: 'Xcode 26.3'};
+    const manifest={schema:1,train,tag,source,distribution,...allocation,createdAt:new Date().toISOString(),ci:proof,
         selectedAlpha:alpha?.tag ?? null,toolchain:`macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
     for(const surface of surfaces) {
         const platform=surface === 'ios'?'ios':'mac';
@@ -111,10 +122,14 @@ if(command === 'allocate' || command === 'prepare') {
     if(train === 'stable') assertStableVersionAdvance(versions.mac, all.filter(r=>!r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name)).map(r=>r.tag_name.slice(1)));
     git('config','user.name','github-actions[bot]'); git('config','user.email','github-actions[bot]@users.noreply.github.com');
     git('tag','-a',tag,source,'-F',save('allocation.json',manifest)); git('push','origin',`refs/tags/${tag}`);
-    ensureRelease(manifest,all);
+    if(!internal) ensureRelease(manifest,all);
     output('tag',tag); output('source',source);
 } else if(command === 'configure') {
-    const manifest=manifestFor(required('tag')); const surface=required('surface');
+    const internalWorker=process.env.INTERNAL_IOS_ONLY === 'true';
+    const manifest=manifestFor(required('tag'),internalWorker); const surface=required('surface');
+    if (internalWorker !== (manifest.distribution === internalIOSDistribution) || (internalWorker && surface !== 'ios')) {
+        throw Error('Worker does not match the immutable release distribution');
+    }
     if(!surfaces.includes(surface)) throw Error('Invalid surface');
     if(git('rev-parse','HEAD') !== manifest.source) throw Error('Worker checked out wrong source');
     if(digest(readFileSync('Package.resolved','utf8').trim()) !== manifest.dependenciesHash) throw Error('Dependency lock does not match tested source');
@@ -151,7 +166,13 @@ if(command === 'allocate' || command === 'prepare') {
 } else if(command === 'plan') {
     // Retries only rebuild surfaces that still need delivery, so an Apple
     // retry never re-signs or republishes an already verified Sparkle build.
-    const manifest=manifestFor(required('tag'));
+    const manifest=manifestFor(required('tag'),true);
+    const internal=manifest.distribution === internalIOSDistribution;
+    output('internal_ios_only',String(internal));
+    if (internal) {
+        output('mac_direct','false'); output('publish_alpha','false'); output('ios','true');
+        process.exit(0);
+    }
     const release=releases().find(r=>r.tag_name===manifest.tag);
     const statusOf=surface=>{
         const asset=release?.assets.find(a=>a.name===`${surface}-receipt.json`);
@@ -262,6 +283,10 @@ if(command === 'allocate' || command === 'prepare') {
     const active=api(`repos/${repo}/actions/workflows/alpha-release.yml/runs?per_page=100`).workflow_runs.filter(r=>r.status !== 'completed');
     const source=newestReconcileSource(runs,sha=>{try {git('merge-base','--is-ancestor',adoption,sha); return true;} catch {return false;}});
     if(!source) { console.log('No successful main CI after Alpha adoption'); process.exit(0); }
+    if(sourceHasInternalHold(source)) {
+        console.log('Private iOS Alpha is owned by its exact-source run. Use the existing run to retry it.');
+        process.exit(0);
+    }
     if(active.some(a=>a.display_title === `Alpha ${source}`)) { console.log(`Alpha ${source} already running`); process.exit(0); }
     const allocatedRelease=allocated.get(source);
     if(allocatedRelease) {

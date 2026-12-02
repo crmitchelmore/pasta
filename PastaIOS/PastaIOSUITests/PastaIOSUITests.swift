@@ -31,7 +31,7 @@ final class PastaIOSUITests: PastaUITestCase {
             "Onboarding did not appear on first launch (app state: \(app.state.rawValue))"
         )
         XCTAssertEqual(title.label, "Welcome to Pasta", "First launch must show the welcome flow, not the replay")
-        XCTAssertFalse(tabBar.exists, "Tab bar visible while onboarding is showing")
+        XCTAssertFalse(mainDestinationVisible, "History destination visible while onboarding is showing")
         tapOnboardingPrimaryButton()
 
         waitForMainUI()
@@ -76,7 +76,7 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: Self.uiTimeout), "App did not move to the background")
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout), "App did not return to the foreground")
-        XCTAssertTrue(tabBar.waitForExistence(timeout: Self.uiTimeout), "Tab bar missing after re-activation")
+        XCTAssertTrue(waitForMainDestination(timeout: Self.uiTimeout), "History destination missing after re-activation")
 
         // Relaunch without the skip hook: completed onboarding must persist.
         relaunch(skipOnboarding: false)
@@ -111,6 +111,14 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: Self.uiTimeout), "Captured clipboard entry not shown in History")
         XCTAssertFalse(element("history.emptyState").exists, "Empty state shown although an entry was captured")
 
+        let copy = app.buttons.matching(identifier: "history.copy").firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout))
+        XCTAssertTrue(copy.isHittable, "Copy should be available directly from History")
+        copy.tap()
+        XCTAssertEqual(copy.value as? String, "Copied")
+        XCTAssertTrue(row.isHittable, "Copy should leave the user in History")
+        XCTAssertFalse(app.navigationBars["Entry"].exists, "Copy should not open the entry")
+
         row.tap()
         let detailBar = app.navigationBars["Entry"]
         // A tap landing while the list is still settling after the capture can be dropped.
@@ -120,11 +128,29 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Entry detail screen did not open")
         XCTAssertTrue(app.staticTexts[content].firstMatch.waitForExistence(timeout: Self.uiTimeout),
                       "Detail must display the captured content")
-        let back = detailBar.buttons.element(boundBy: 0)
-        XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
-        back.tap()
-        XCTAssertTrue(app.navigationBars["Clipboard History"].waitForExistence(timeout: Self.uiTimeout),
-                      "Back did not return to the History list")
+        XCTAssertTrue(element("detail.copy").isHittable, "Detail must provide Copy")
+        XCTAssertTrue(element("detail.share").isHittable, "Detail must provide Share")
+
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        defer { device.orientation = originalOrientation }
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Rotation lost the selected entry")
+        XCTAssertTrue(element("detail.copy").isHittable)
+        device.orientation = .portrait
+        XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Returning to portrait lost the entry")
+
+        // The captured text is also visible in the detail. Use the actual
+        // History row to decide whether the sidebar is on screen.
+        let historyRow = element("history.row")
+        if !historyRow.isHittable {
+            let back = detailBar.buttons.element(boundBy: 0)
+            XCTAssertTrue(back.waitForExistence(timeout: Self.uiTimeout), "No back button on the detail screen")
+            back.tap()
+        }
+        XCTAssertTrue(historyRow.waitForExistence(timeout: Self.uiTimeout),
+                      "History must remain visible beside the detail or after going back")
+        XCTAssertTrue(historyRow.isHittable, "The History row must be visible and usable")
 
         openTab("Settings", expecting: "settings.list")
         XCTAssertEqual(element("settings.entryCount").label, "1", "One clipboard capture must produce exactly one stored entry")

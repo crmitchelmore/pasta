@@ -5,9 +5,11 @@ import PastaSync
 struct EntryListView: View {
     @EnvironmentObject var syncManager: SyncManager
     @EnvironmentObject var appState: AppState
+    @Binding var selection: UUID?
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedFilter: ContentType?
-    @State private var isRefreshing = false
+    @State private var copiedEntryID: UUID?
+    @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var typeCounts: [ContentType: Int] = [:]
     // Filtering and time grouping are O(n). Computed properties re-ran them on
     // every body pass, including each sync status change, so cache them.
@@ -15,10 +17,10 @@ struct EntryListView: View {
 
     var body: some View {
         entryList
-            .listStyle(.insetGrouped)
+            .listStyle(.sidebar)
             .accessibilityIdentifier("history.list")
             .navigationTitle("Clipboard History")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 await appState.performSync(syncManager: syncManager)
             }
@@ -45,7 +47,7 @@ struct EntryListView: View {
     }
 
     private var entryList: some View {
-        List {
+        List(selection: $selection) {
             filterChips
 
             if sections.isEmpty {
@@ -57,10 +59,14 @@ struct EntryListView: View {
                 ForEach(sections, id: \.0) { section, entries in
                     Section(section) {
                         ForEach(entries, id: \.id) { entry in
-                            NavigationLink(destination: EntryDetailView(entry: entry)) {
-                                EntryRowView(entry: entry)
+                            HStack(spacing: 4) {
+                                NavigationLink(value: entry.id) {
+                                    EntryRowView(entry: entry)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .accessibilityIdentifier("history.row")
+                                copyButton(for: entry)
                             }
-                            .accessibilityIdentifier("history.row")
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     Task { await appState.deleteEntries(ids: [entry.id]) }
@@ -73,6 +79,32 @@ struct EntryListView: View {
                 }
             }
         }
+    }
+
+    private func copyButton(for entry: ClipboardEntry) -> some View {
+        let copied = copiedEntryID == entry.id
+        return Button {
+            UIPasteboard.general.string = entry.content
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            copiedEntryID = entry.id
+            AccessibilityNotification.Announcement("Copied to clipboard").post()
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                copiedEntryID = nil
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Copy entry")
+        .accessibilityValue(copied ? "Copied" : "")
+        .accessibilityIdentifier("history.copy")
     }
 
     private func rebuild(from entries: [ClipboardEntry]) {

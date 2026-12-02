@@ -143,3 +143,35 @@ onboarding/acknowledgement policy. `Tests/ReleaseNotesTests/ios-release-notes.te
 executes the generator against a temporary Git repository and rejects version,
 build and source mismatches. Native unit tests and XCUITests run in the existing
 required macOS/iOS CI jobs; Node tests alone do not establish native success.
+
+## iPhone Duo and resizable layouts
+
+History and Search use the system split view. A compact window shows one
+column at a time. A regular window can show the list and selected entry
+together. Settings, onboarding, and Share use system navigation and
+presentation. Entry details are read-only. Search text and filters are the
+in-progress user input to verify when resizing.
+
+Run the capture, detail, search and persistence journey on a small iPhone and
+an iPad. It exercises direct Copy, the selected detail through rotation,
+Search with the keyboard, and deletion. Use the Xcode Device Hub Duo simulator
+with the iOS 27.1 SDK or later for native verification:
+
+- Open History on the outer display, copy a row, and confirm the list stays
+  visible. Open that row, unfold, and confirm it stays selected beside History.
+  Refold from the detail and return to the list with the system Back control.
+- Repeat from Search with the keyboard visible and a partially typed query.
+  Check query, filters, focus where the keyboard fits, and the selected result.
+- Rotate both displays and try partial folds in both axes. Inspect the
+  status area, camera, fold, and vertical toolbar and tab bar. Check that
+  Copy, Share, filter chips, and navigation remain reachable.
+- Resize the inner display in split multitasking. Present Share and Settings
+  sheets, resize while presented, and confirm the destination on dismissal.
+  Repeat while a history refresh or image download is active.
+- Repeat with accessibility text sizes and VoiceOver. Reading order should
+  follow History and its Copy controls, then the selected entry and its
+  actions on a wide window. Confirm that copy feedback is announced once.
+
+Compact and regular simulator proxies cover the navigation and layout on
+their own devices. Native fold, reserved regions, and vertical controls
+require the Duo simulator or hardware.

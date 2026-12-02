@@ -3,11 +3,17 @@ import { deterministicNotes, markdownToHTML } from './release-notes-lib.mjs';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export const surfaces = ['mac-direct', 'ios'];
+export const internalIOSDistribution = 'internal-testflight-only';
+export function releaseTagPrefix(train, distribution) {
+    if (distribution === internalIOSDistribution && train === 'alpha') return 'internal-ios-build';
+    if (distribution === undefined) return train === 'alpha' ? 'alpha-build' : 'stable-candidate';
+    throw Error('Invalid release distribution');
+}
 export function validateManifest(manifest) {
     if (manifest.schema !== 1 || !['alpha', 'stable'].includes(manifest.train)) throw Error('Invalid release manifest');
     if (!/^[a-f0-9]{40}$/.test(manifest.source)) throw Error('A full immutable source SHA is required');
-    if (!/^(alpha-build|stable-candidate)-[1-9][0-9]*$/.test(manifest.tag)) throw Error('Invalid release tag');
-    if (!manifest.tag.startsWith(manifest.train === 'alpha' ? 'alpha-build-' : 'stable-candidate-')) throw Error('Release tag/train mismatch');
+    const prefix = releaseTagPrefix(manifest.train, manifest.distribution);
+    if (!new RegExp(`^${prefix}-[1-9][0-9]*$`).test(manifest.tag)) throw Error('Release tag/train mismatch');
     if (!/^\d+$/.test(manifest.build)) throw Error('Invalid upload build');
     if (!Number.isSafeInteger(manifest.ordinal) || manifest.ordinal < 1 || !manifest.tag.endsWith(`-${manifest.ordinal}`)) throw Error('Invalid allocation ordinal');
     if (!/^[a-f0-9]{64}$/.test(manifest.dependenciesHash)) throw Error('Missing frozen dependency hash');

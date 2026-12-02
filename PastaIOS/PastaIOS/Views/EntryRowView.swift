@@ -2,10 +2,11 @@ import SwiftUI
 import PastaCore
 
 struct EntryRowView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let entry: ClipboardEntry
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: entry.contentType.iconName)
                 .font(.subheadline.weight(.medium))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -13,51 +14,60 @@ struct EntryRowView: View {
                 .frame(width: 28, height: 28)
                 .background(entry.contentType.tintColor.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.content.prefix(200))
                     .font(.subheadline)
-                    .lineLimit(2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                     .foregroundStyle(.primary)
 
-                HStack(spacing: 6) {
-                    Text(entry.isMixedContent ? "Mixed \u{00b7} \(entry.contentType.displayName)" : entry.contentType.displayName)
-                        .font(.caption2)
-                        .fontWeight(.medium)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(entry.contentType.tintColor.opacity(0.12))
-                        .foregroundStyle(entry.contentType.tintColor)
-                        .clipShape(Capsule())
-
-                    if !entry.allowsCloudUpload {
-                        Image(systemName: "lock.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Kept on this device")
-                            .accessibilityIdentifier("history.row.localOnly")
-                    }
-
-                    if let sourceApp = entry.sourceApp {
-                        Text(sourceApp.components(separatedBy: ".").last ?? sourceApp)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    Spacer()
-
-                    Text(entry.timestamp, style: .relative)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-
-                    if entry.copyCount > 1 {
-                        Text("×\(entry.copyCount)")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                if dynamicTypeSize.isAccessibilitySize {
+                    metadata(layout: verticalMetadata, includesSource: true)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        metadata(layout: horizontalMetadata, includesSource: true)
+                            .fixedSize(horizontal: true, vertical: false)
+                        metadata(layout: horizontalMetadata, includesSource: false)
+                            .fixedSize(horizontal: true, vertical: false)
+                        metadata(layout: verticalMetadata, includesSource: false)
                     }
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var horizontalMetadata: AnyLayout { AnyLayout(HStackLayout(spacing: 6)) }
+    private var verticalMetadata: AnyLayout { AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) }
+
+    private func metadata(layout: AnyLayout, includesSource: Bool) -> some View {
+        layout {
+            Text(entry.isMixedContent ? "Mixed · \(entry.contentType.displayName)" : entry.contentType.displayName)
+                .fontWeight(.medium)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(entry.contentType.tintColor.opacity(0.12))
+                .foregroundStyle(entry.contentType.tintColor)
+                .clipShape(Capsule())
+
+            if !entry.allowsCloudUpload {
+                Image(systemName: "lock.fill")
+                    .accessibilityLabel("Kept on this device")
+                    .accessibilityIdentifier("history.row.localOnly")
+            }
+
+            if includesSource, let sourceApp = entry.sourceApp {
+                Text(sourceApp.components(separatedBy: ".").last ?? sourceApp)
+            }
+
+            Text(entry.timestamp, style: .relative)
+
+            if entry.copyCount > 1 {
+                Text("×\(entry.copyCount)")
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
     }
 }

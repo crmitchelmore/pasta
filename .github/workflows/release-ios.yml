@@ -22,7 +22,7 @@ jobs:
     # The github context belongs to the caller in reusable runs, so only a
     # direct dispatch of this workflow has to come from the owner on main.
     if: github.workflow != 'Release iOS (TestFlight)' || (github.actor == github.repository_owner && github.ref == 'refs/heads/main')
-    runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
+    runs-on: ${{ (inputs.internal_only && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 45
     env:
       DERIVED_DATA: .build/ios-derived
@@ -42,10 +42,17 @@ jobs:
     # fixture entry the What's New UI test reads and failed every Alpha
     # preflight (alpha-build-1, run 34682319511).
     - name: Select Xcode
+      if: inputs.internal_only != true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.0'
+    - name: Select Xcode 27.2 for Internal Alpha
+      if: inputs.internal_only == true
+      uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
+      with:
+        xcode-version: '27.2'
     - name: Cache SwiftPM checkouts and build intermediates
+      if: inputs.internal_only != true
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: '.build/ios-derived/SourcePackages
@@ -59,6 +66,8 @@ jobs:
 
           '
     - name: Create iPhone simulator
+      env:
+        PASTA_REQUIRED_IOS_SIMULATOR: ${{ inputs.internal_only && 'iPhone Duo' || '' }}
       run: scripts/ci-ios-e2e.sh create-simulator
     - name: Resolve Swift packages
       run: scripts/ci-ios-e2e.sh resolve
@@ -90,7 +99,7 @@ jobs:
   testflight:
     name: Archive, Export & Upload to TestFlight
     needs: preflight
-    runs-on: ${{ vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
+    runs-on: ${{ (inputs.internal_only && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     steps:
     - name: Checkout code
@@ -101,13 +110,20 @@ jobs:
     - name: Load frozen release manifest
       env:
         MANIFEST: ${{ inputs.manifest }}
+        INTERNAL_IOS_ONLY: ${{ inputs.internal_only }}
       run: node scripts/release-train.mjs configure --tag "$MANIFEST" --surface ios
     - name: Stamp isolated release configuration
       run: python3 scripts/configure-release-train.py
     - name: Select Xcode
+      if: inputs.internal_only != true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.0'
+    - name: Select Xcode 27.2 for Internal Alpha
+      if: inputs.internal_only == true
+      uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
+      with:
+        xcode-version: '27.2'
     - name: Validate secrets
       env:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -151,7 +167,13 @@ jobs:
       env:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      run: ruby scripts/release-apple.rb upload-status "$RUNNER_TEMP/release-manifest.json" ios
+      run: |
+        set -euo pipefail
+        if [[ "$RELEASE_TAG" == internal-ios-build-* ]]; then
+          ruby scripts/internal-ios-alpha.rb upload-status "$RELEASE_VERSION" "$BUILD_NUMBER"
+        else
+          ruby scripts/release-apple.rb upload-status "$RUNNER_TEMP/release-manifest.json" ios
+        fi
     - name: Import distribution certificate and provisioning profile
       env:
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -284,6 +306,7 @@ jobs:
         ios
       if: steps.existing.outputs.skip_upload != 'true'
     - name: Prepare export options
+      if: steps.existing.outputs.skip_upload != 'true' && inputs.internal_only != true
       env:
         UPLOAD: ${{ steps.upload.outputs.enabled }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -293,10 +316,15 @@ jobs:
         \ -c \"Add :provisioningProfiles:$BUNDLE_ID string $PROFILE_UUID\" \"$OPTIONS\"\nif [ \"$UPLOAD\" = \"true\" ]; then\n\
         \  /usr/libexec/PlistBuddy -c \"Set :destination upload\" \"$OPTIONS\"\nelse\n  /usr/libexec/PlistBuddy -c \"Set :destination\
         \ export\" \"$OPTIONS\"\nfi\necho \"==> ExportOptions.plist:\"\nplutil -p \"$OPTIONS\"\n"
-      if: steps.existing.outputs.skip_upload != 'true'
-    - name: Resolve the exact upload commit
-      if: steps.existing.outputs.skip_upload != 'true' && (steps.upload.outputs.enabled == 'true')
-      run: echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+    - name: Verify and prepare signed Internal Alpha export
+      if: steps.existing.outputs.skip_upload != 'true' && inputs.internal_only == true
+      env:
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      run: |
+        set -euo pipefail
+        python3 scripts/internal-ios-alpha-export.py "$ARCHIVE_PATH" "$RUNNER_TEMP/release-manifest.json" "$BUILD_DIR/internal-export" "$APPLE_TEAM_ID"
+        cp -f "$BUILD_DIR/internal-export/ExportOptions.plist" "$BUILD_DIR/ExportOptions.plist"
+        test "$(plutil -extract testFlightInternalTestingOnly raw -o - "$BUILD_DIR/ExportOptions.plist")" = true
     - name: Require every surface gate before TestFlight upload
       if: steps.upload.outputs.enabled == 'true'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -391,10 +419,21 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
     - name: Verify TestFlight group delivery
+      if: inputs.internal_only != true
       env:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       run: ruby scripts/release-apple.rb distribute "$RUNNER_TEMP/release-manifest.json" ios
+    - name: Verify exclusive Internal Alpha delivery
+      if: inputs.internal_only == true
+      env:
+        APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        INTERNAL_GROUP_ID: ${{ steps.existing.outputs.group_id }}
+      run: |
+        set -euo pipefail
+        ruby scripts/internal-ios-alpha.rb assign "$RELEASE_VERSION" "$BUILD_NUMBER" "$INTERNAL_GROUP_ID" > "$RUNNER_TEMP/apple-internal.json"
+        jq --arg sha "$RELEASE_SHA" '. + {source:$sha}' "$RUNNER_TEMP/apple-internal.json" | tee -a "$GITHUB_STEP_SUMMARY"
     - name: Clean up credentials
       if: always()
       run: "python3 scripts/ci-keychain-search.py restore \"$RUNNER_TEMP/keychain-search.json\"\nrm -rf \"$RUNNER_TEMP/asc-private-keys\"\
@@ -408,6 +447,9 @@ jobs:
       manifest:
         required: true
         type: string
+      internal_only:
+        type: boolean
+        default: false
   # Retries the iOS surface of an existing manifest on its own, so TestFlight
   # or App Store delivery never requires rebuilding the Sparkle release.
   workflow_dispatch:
