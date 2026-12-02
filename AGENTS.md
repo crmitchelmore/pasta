@@ -185,9 +185,9 @@ The rule is simple: **nothing reaches users unless every e2e suite on every surf
 
    The always-running `ci-gate` job (`CI gate`) is green only when every suite that ran succeeded. It accepts a skipped Playwright run only when path detection proved the landing page untouched, and a skipped iOS run only on a PR routed to the fast lane.
 
-   GitHub enforces this through a repository **ruleset** on `main`. It requires a pull request plus the checks `CI gate`, `Build & Test` and `Appcast & Cloudflare config contract`, with an admin bypass so release.yml's appcast commit-back can land. The routed jobs are not required directly: a job skipped by its `if:` reports success, so `CI gate` enforces them instead.
+   The effective rules on `main` verified on 2 December 2026 require a pull request and four checks: `CI gate`, `Build & Test`, `iOS E2E (XCUITest)` and `Appcast & Cloudflare config contract`. In the fast PR lane, GitHub can report a skipped iOS job as successful. The always-running `CI gate` checks whether the path-based skip was valid. Use the normal merge gate and wait for all required contexts.
 
-   The ruleset is created and updated by `scripts/owner-require-status-checks.sh`, which needs repo admin; `scripts/tests/ci-auto-release-condition.test.mjs` keeps its contexts in step with `ci.yml`. As of 2026-09-08 the active `Release gates` ruleset (22550707) requires PRs and four checks, including the older `iOS E2E (XCUITest)`. That check is still satisfied because a skipped job reports success, so the owner reruns the script to drop it. Never merge a PR with a red or missing gate check by hand.
+   `scripts/owner-require-status-checks.sh` describes three required contexts; the active rules still include the fourth iOS check. The release owner can review that difference separately. A documentation change does not authorise running the admin script or bypassing a check.
 
    **After merge**, a red main CI run never publishes, because Alpha allocates only from a successful main push run.
    - `.github/workflows/main-ci-responder.yml` (`scripts/ci-red-main.mjs`) opens or updates one assigned "CI failing on main" issue. The issue names the failed jobs and the suspect PRs since the last green run. The responder comments once on each suspect PR, and closes the issue when a later main run is green.
