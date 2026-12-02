@@ -24,9 +24,22 @@ jobs:
           umask 077
           mkdir -p "$HOME/.appstoreconnect/private_keys"
           printf '%s' "$KEY_DATA" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_B3BM4F88FJ.p8"
+          echo "ASC_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_B3BM4F88FJ.p8" >> "$GITHUB_ENV"
       - name: Reconcile beta processing and public Stable boundaries
+        id: reconcile
         env:
           GH_TOKEN: ${{ github.token }}
           APP_STORE_CONNECT_KEY_ID: B3BM4F88FJ
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: ruby scripts/reconcile-apple-releases.rb
+      - name: Submit and verify the exact candidate
+        if: steps.reconcile.outputs.review_candidate != ''
+        uses: ./.github/actions/submit-ios-review
+        with:
+          candidate: ${{ steps.reconcile.outputs.review_candidate }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_STORE_CONNECT_KEY_ID: B3BM4F88FJ
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_ID: B3BM4F88FJ
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}

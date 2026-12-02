@@ -13,7 +13,7 @@ module AppleRelease
   BETA_BUILD_LOCALE = 'en-US'
   BETA_FEEDBACK_EMAIL = 'support@pasta-app.com'
   BETA_MARKETING_URL = 'https://pasta-app.com'
-  BETA_PRIVACY_POLICY_URL = 'https://github.com/crmitchelmore/pasta/blob/main/SECURITY.md'
+  BETA_PRIVACY_POLICY_URL = 'https://pasta-app.com/privacy'
   # TestFlight groups on the main Pasta app record. Alpha builds go to the
   # external (public link) group after Beta App Review; the optional internal
   # group receives them as soon as Apple has processed the build.
@@ -306,10 +306,16 @@ module AppleRelease
         entry.dig('attributes','platform') == platform && entry.dig('attributes','versionString') == @item['version']
       end
       return unless version
-      state = version.dig('attributes','appStoreState')
-      puts "#{@surface} Stable #{@item['version']}: #{state}"
+      state = version.dig('attributes','appVersionState') || version.dig('attributes','appStoreState')
+      puts "#{@surface} Store version #{@item['version']}: #{state}"
       return unless %w[READY_FOR_SALE READY_FOR_DISTRIBUTION].include?(state)
       attached = @client.get("/v1/appStoreVersions/#{version['id']}/build").fetch('data')
+      number = attached&.dig('attributes','version')
+      raise 'Cannot verify public build identity' unless attached&.fetch('id', nil) && number
+      unless number == @item.fetch('build')
+        puts "#{@manifest['tag']} not published: Apple attached build #{number}, not #{@item['build']}"
+        return
+      end
       expected = build
       raise 'Public version does not match candidate build' unless attached['id'] == expected&.fetch('id')
       tag = "published-#{@surface}-v#{@item['version']}-b#{@item['build']}"
@@ -357,7 +363,7 @@ module AppleRelease
     # approved version (or reuses an editable one) when none exists yet; an
     # existing version must still be editable. Rejections of this version wait
     # for a human; they are never resubmitted.
-    def submit_if_ready
+    def eligible_build
       raise 'Alpha must never enter App Store review' unless @train == 'stable'
       return pending('awaiting owner approval') unless owner_approved?
       return pending('awaiting public direct Mac release') unless direct_release_published?
@@ -365,10 +371,27 @@ module AppleRelease
       return pending('no uploaded Stable build') unless found
       state = found.dig('attributes', 'processingState')
       return pending("Apple processing is #{state}") unless state == 'VALID'
+      raise 'Stable build expired' if found.dig('attributes','expired')
+      found
+    end
+
+    def prepare_review
+      return false unless eligible_build
+      # Both workflow paths pass this same approved manifest to the write step.
+      path = File.join(ENV.fetch('RUNNER_TEMP'), 'approved-ios-review.json')
+      File.write(path, JSON.pretty_generate(@manifest) + "\n")
+      candidate = {app: @app, version: @item.fetch('version'), build: @item.fetch('build')}
+      File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |out| out.puts("review_candidate=#{JSON.generate(candidate)}") }
+      true
+    end
+
+    def submit_if_ready
+      found = eligible_build
+      return false unless found
       platform = @surface == 'ios' ? 'IOS' : 'MAC_OS'
       versions = @client.list("/v1/apps/#{@app}/appStoreVersions?limit=200").select { |v| v.dig('attributes','platform') == platform }
       version = versions.find { |v| v.dig('attributes','versionString') == @item['version'] }
-      app_state = version&.dig('attributes','appStoreState')
+      app_state = version&.dig('attributes','appVersionState') || version&.dig('attributes','appStoreState')
       if HALTED_STATES.include?(app_state)
         puts "::warning::#{@surface} Stable #{@item['version']} is #{app_state}; resolve it in App Store Connect"
         return false
@@ -436,16 +459,14 @@ module AppleRelease
       @client.patch("/v1/appStoreVersions/#{id}", data:{type:'appStoreVersions',id:id,attributes:{releaseType:'AFTER_APPROVAL'},relationships:{build:AppleRelease.relationship('builds',found['id'])}})
       locales=@client.list("/v1/appStoreVersions/#{id}/appStoreVersionLocalizations")
       raise 'App Store localisation missing' if locales.empty?
+      # Apple forbids What's New on the first version. Once another version
+      # exists, do not interpret a locked localisation as permission to omit notes.
+      first_version = versions.all? { |v| v.fetch('id') == id }
       locales.each do |locale|
+        break if first_version
         # Notes are reviewed English copy. Do not silently overwrite translations.
         next unless locale.dig('attributes','locale').start_with?('en')
-        begin
-          @client.patch("/v1/appStoreVersionLocalizations/#{locale['id']}", data:{type:'appStoreVersionLocalizations',id:locale['id'],attributes:{whatsNew:@item['storeNotes']}})
-        rescue AppleAPI::ConflictError => e
-          # Apple refuses "What's New" on an app's first App Store version.
-          raise unless e.message.include?('whatsNew')
-          puts "::warning::#{@surface}: Apple does not accept What's New for #{@item['version']} (first App Store version); submitting without it"
-        end
+        @client.patch("/v1/appStoreVersionLocalizations/#{locale['id']}", data:{type:'appStoreVersionLocalizations',id:locale['id'],attributes:{whatsNew:@item['storeNotes']}})
       end
       review=review_submission_for(id, platform)
       return unless review
@@ -513,8 +534,9 @@ if $PROGRAM_NAME == __FILE__
     end
     File.open(ENV.fetch('GITHUB_OUTPUT'), 'a') { |file| file.puts("skip_upload=#{!existing.nil?}") }
   when 'observe' then delivery.observe_publication
+  when 'prepare-review' then delivery.prepare_review
   when 'submit' then delivery.submit
   when 'submit-if-ready' then delivery.submit_if_ready
-  else abort 'Usage: release-apple.rb distribute|reconcile|upload-status|observe|submit|submit-if-ready manifest.json ios|mac-store'
+  else abort 'Usage: release-apple.rb distribute|reconcile|upload-status|observe|prepare-review|submit|submit-if-ready manifest.json ios|mac-store'
   end
 end

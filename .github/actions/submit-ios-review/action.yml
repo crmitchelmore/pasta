@@ -1,0 +1,32 @@
+name: Submit an approved Pasta candidate
+description: Check the review slot before editing, then read back the exact attached build.
+inputs:
+  candidate:
+    description: JSON identity emitted by prepare-review for the approved manifest
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check the slot before editing the listing
+      id: review
+      uses: crmitchelmore/app-ci/actions/app-store-review-gate@9cafc90f6d38ba28a4e19cd9f9c713dd3d1a343f # exact candidate gate
+      with:
+        app-id: ${{ fromJSON(inputs.candidate).app }}
+        platform: IOS
+        version: ${{ fromJSON(inputs.candidate).version }}
+        build: ${{ fromJSON(inputs.candidate).build }}
+        require: preflight
+        recover-draft: 'true'
+    - name: Submit only an editable candidate
+      if: steps.review.outputs.stage == 'editable'
+      shell: bash
+      run: ruby scripts/release-apple.rb submit-if-ready "$RUNNER_TEMP/approved-ios-review.json" ios
+    - name: Verify the exact submitted build
+      if: ${{ !cancelled() && steps.review.outcome == 'success' }}
+      uses: crmitchelmore/app-ci/actions/app-store-review-gate@9cafc90f6d38ba28a4e19cd9f9c713dd3d1a343f # exact candidate gate
+      with:
+        app-id: ${{ fromJSON(inputs.candidate).app }}
+        platform: IOS
+        version: ${{ fromJSON(inputs.candidate).version }}
+        build: ${{ fromJSON(inputs.candidate).build }}
+        require: submitted

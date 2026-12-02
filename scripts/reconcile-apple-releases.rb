@@ -33,7 +33,7 @@ manifests.each do |manifest|
     begin
       delivery=AppleRelease::Delivery.new(client:client,manifest:manifest,surface:surface)
       delivery.distribute(wait_seconds:0) if delivery.build
-      delivery.submit_if_ready if manifest.equal?(approved_stable)
+      delivery.prepare_review if manifest.equal?(approved_stable)
       delivery.observe_publication if manifest['train'] == 'stable'
     rescue StandardError => error
       warn "#{tag} #{surface}: #{error.message}"

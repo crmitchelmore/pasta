@@ -23,9 +23,13 @@ test('Publish Stable submits iOS best effort; the reconciler finishes it later',
   const workflow = read('publish-stable.yml');
   const submit = job(workflow, 'submit-apple');
   assert.match(submit, /continue-on-error: true/);
-  assert.match(submit, /release-apple\.rb submit-if-ready /);
+  assert.match(submit, /release-apple\.rb prepare-review /);
+  assert.match(submit, /uses: \.\/\.github\/actions\/submit-ios-review/);
+  assert.match(job(read('reconcile-apple-releases.yml'), 'observe'), /uses: \.\/\.github\/actions\/submit-ios-review/);
+  const action = read('../actions/submit-ios-review/action.yml');
+  assert.match(action, /require: preflight[\s\S]+steps\.review\.outputs\.stage == 'editable'[\s\S]+submit-if-ready[\s\S]+require: submitted/);
   assert.doesNotMatch(job(workflow, 'publish'), /release-apple\.rb/);
-  assert.match(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../reconcile-apple-releases.rb'), 'utf8'), /submit_if_ready if manifest\.equal\?\(approved_stable\)/);
+  assert.match(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../reconcile-apple-releases.rb'), 'utf8'), /prepare_review if manifest\.equal\?\(approved_stable\)/);
 });
 
 test('Alpha retries rebuild only surfaces still awaiting delivery', () => {

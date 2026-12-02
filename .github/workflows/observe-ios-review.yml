@@ -1,0 +1,50 @@
+name: Observe iOS App Review
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Frozen Stable candidate tag (stable-candidate-N)
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read candidate identity without executing tagged code
+        id: target
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        shell: bash
+        run: |
+          [[ "$CANDIDATE" =~ ^stable-candidate-[0-9]+$ ]] || { echo "Expected a Stable candidate tag" >&2; exit 1; }
+          candidate=$(git for-each-ref --format='%(contents)' "refs/tags/$CANDIDATE" |
+            jq -ces --arg tag "$CANDIDATE" --slurpfile config Config/ReleasePipeline.json '
+              select(length == 1) | .[0] | select(.train == "stable" and .tag == $tag) |
+              {app: $config[0].apple.stable.ios, version: .surfaces.ios.version, build: .surfaces.ios.build}')
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+      - name: Install Apple key on the ephemeral runner
+        env:
+          KEY_DATA: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$KEY_DATA" | base64 --decode > "$RUNNER_TEMP/asc.p8"
+      - name: Read the version state and verify its attached build
+        uses: crmitchelmore/app-ci/actions/app-store-review-gate@9cafc90f6d38ba28a4e19cd9f9c713dd3d1a343f # v1.2.1-3-g9cafc90
+        with:
+          app-id: ${{ fromJSON(steps.target.outputs.candidate).app }}
+          platform: IOS
+          version: ${{ fromJSON(steps.target.outputs.candidate).version }}
+          build: ${{ fromJSON(steps.target.outputs.candidate).build }}
+          require: submitted
+        env:
+          ASC_KEY_ID: B3BM4F88FJ
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_PATH: ${{ runner.temp }}/asc.p8

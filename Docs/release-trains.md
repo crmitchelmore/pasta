@@ -39,7 +39,9 @@ rebuilt with current workflows. An iOS receipt still processing or awaiting
 beta review counts as delivered: the hourly Apple reconciler advances it, so the
 Alpha workflow is not redispatched while Apple reviews. Before submission the Pasta app's Beta App
 Review contact is filled from App Store Connect (its Test Information, else its App
-Store review contact); no contact data is committed.
+Store review contact); no contact data is committed. TestFlight's privacy policy
+URL is [Pasta's published privacy policy](https://pasta-app.com/privacy), the same
+page linked in iOS Settings. This does not change the public App Store listing.
 
 TestFlight groups on the Pasta app (names are fixed in `scripts/release-apple.rb`):
 
@@ -71,7 +73,9 @@ the existing Sparkle feed and App Store remain Stable.
    verified assets and processed App Store candidates. The Mac candidate builds
    first; the iOS candidate follows and its receipt is not required to publish. Stable builds are never
    assigned to TestFlight groups; only Alpha builds go to Internal Alpha and Public Alpha.
-   Validate Stable archives and runtime separately before owner approval.
+   Run the shared [apple-store-preflight skill](https://github.com/crmitchelmore/skills/tree/main/skills/apple-store-preflight)
+   on the source, signed Stable
+   archive and listing; validate the reviewer's path before owner approval.
 4. Run **Publish Stable** with the candidate tag and the exact reviewed manifest
    SHA-256. Only the repository owner may approve. Changed notes/assets or a newer
    candidate for the same version invalidate publication.
@@ -79,7 +83,10 @@ the existing Sparkle feed and App Store remain Stable.
    downloads and verifies the live signed DMG. Publication gates only on the
    direct Mac surface. App Store submission is asynchronous: `release-apple.rb
    submit-if-ready` runs best-effort after publication and again from the hourly
-   Apple reconciler for the newest owner-approved candidate. It submits only once
+   Apple reconciler for the newest owner-approved candidate. Both paths use the
+   same `app-ci` check before changing a listing and verify the exact attached
+   build after submission. A different build in the queue is not success and
+   is never withdrawn. The version being in review is not approval. It submits only once
    the owner approval is recorded, the matching direct release is public and the
    Stable build is `VALID`, using `AFTER_APPROVAL`. Apple rejections are reported
    as warnings and never resubmitted automatically, including a rejected build
@@ -89,9 +96,19 @@ the existing Sparkle feed and App Store remain Stable.
    while Apple reviews Stable. If an earlier Stable version still occupies
    Apple's review or release slot, the next approved candidate reports pending
    without changing that submission; reconciliation resumes after Apple releases
-   the slot.
+   the slot. Both submission paths run the pinned `app-ci` review gate when
+   a submission is attempted or the candidate version is no longer editable.
+   It checks the build actually attached in App Store Connect. A rejection or
+   different build fails readback rather than being reported as in review;
+   `WAITING_FOR_REVIEW` is not approval.
 
 No Stable candidate is approved merely by merging this implementation.
+
+To check a queued candidate without running the reconciler, dispatch **Observe
+iOS App Review** on `main` with its Stable tag. It only reads Apple, even if the
+slot is editable. A different attached build fails the check and is named in the
+log. A passing run can still mean `WAITING_FOR_REVIEW`; use the reported Apple
+state to distinguish submission, approval and public release.
 
 ## Signing and CloudKit
 
