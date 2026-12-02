@@ -79,7 +79,7 @@ final class PastaIOSUITests: PastaUITestCase {
         relaunch(skipOnboarding: false)
         XCTAssertFalse(element("onboarding.title").exists, "Onboarding re-appeared after completing it")
         openTab("Settings", expecting: "settings.list")
-        XCTAssertEqual(element("settings.entryCount").label, "0", "An empty install must stay empty across relaunch")
+        assertEntryCount("0", "An empty install must stay empty across relaunch")
 
         // Replaying the walkthrough presents it and returns to Settings.
         let replay = element("settings.replayWalkthrough")
@@ -150,7 +150,7 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(historyRow.isHittable, "The History row must be visible and usable")
 
         openTab("Settings", expecting: "settings.list")
-        XCTAssertEqual(element("settings.entryCount").label, "1", "One clipboard capture must produce exactly one stored entry")
+        assertEntryCount("1", "One clipboard capture must produce exactly one stored entry")
 
         openTab("Search", expecting: "search.list")
         let searchField = search(for: token)
