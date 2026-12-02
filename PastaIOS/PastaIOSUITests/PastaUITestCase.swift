@@ -77,11 +77,30 @@ class PastaUITestCase: XCTestCase {
     }
 
     func reactivateAfterBackgrounding(file: StaticString = #filePath, line: UInt = #line) {
-        // Activate another app to leave the foreground on both iPhone layouts.
-        let systemSettings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        systemSettings.activate()
-        XCTAssertTrue(systemSettings.wait(for: .runningForeground, timeout: Self.uiTimeout),
-                      "System Settings did not come to the foreground", file: file, line: line)
+        var systemSettings: XCUIApplication?
+        if app.tabBars.firstMatch.exists {
+            XCUIDevice.shared.press(.home)
+        } else {
+            // The outer display uses the edge gesture for Home.
+            let window = app.windows.firstMatch
+            let bottom = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            bottom.press(forDuration: 0.03, thenDragTo: center)
+            if !waitForBackground(timeout: 2), app.state == .runningForeground {
+                let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+                settings.activate()
+                systemSettings = settings
+            }
+        }
+        defer { systemSettings?.terminate() }
+        XCTAssertTrue(waitForBackground(timeout: Self.uiTimeout),
+                      "Pasta did not move to the background", file: file, line: line)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout),
+                      "Pasta did not return to the foreground", file: file, line: line)
+    }
+
+    private func waitForBackground(timeout: TimeInterval) -> Bool {
         let background = XCTNSPredicateExpectation(
             predicate: NSPredicate { object, _ in
                 let state = (object as? XCUIApplication)?.state
@@ -89,11 +108,7 @@ class PastaUITestCase: XCTestCase {
             },
             object: app
         )
-        XCTAssertEqual(XCTWaiter().wait(for: [background], timeout: Self.uiTimeout), .completed,
-                       "Pasta did not move to the background", file: file, line: line)
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.uiTimeout),
-                      "Pasta did not return to the foreground", file: file, line: line)
+        return XCTWaiter().wait(for: [background], timeout: timeout) == .completed
     }
 
     // MARK: - Assertions
