@@ -1,4 +1,4 @@
 {
   "purpose": "Keep the iPhone Duo candidate internal while it is verified on physical hardware.",
-  "candidate": "Duo navigation, Settings and lifecycle XCUITest qualification"
+  "candidate": "Duo History deletion and vertical Back navigation"
 }
