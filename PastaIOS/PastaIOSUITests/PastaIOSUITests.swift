@@ -201,6 +201,56 @@ final class PastaIOSUITests: PastaUITestCase {
         XCTAssertTrue(app.staticTexts[content].exists, "Detail must display the exact persisted content")
     }
 
+    /// Exercise both consumers of FilterChip with classified, synthetic entries.
+    func testHistoryAndSearchFilterSelection() throws {
+        let text = "Orchard"
+        let prose = "The trees in the orchard grew tall over the summer. We picked the pears together."
+        launchApp(pasteboard: text)
+        waitForMainUI()
+        openTab("History", expecting: "history.list")
+        XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: Self.uiTimeout))
+        app.terminate()
+        launchApp(pasteboard: prose, resetState: false)
+        waitForMainUI()
+        openTab("History", expecting: "history.list")
+
+        let all = app.buttons["All, 2 items"]
+        let textFilter = app.buttons["Text, 1 items"]
+        let proseFilter = app.buttons["Prose, 1 items"]
+        XCTAssertTrue(all.waitForExistence(timeout: Self.uiTimeout))
+        XCTAssertTrue(all.isSelected)
+        for (selected, other, content) in [(textFilter, proseFilter, text), (proseFilter, textFilter, prose)] {
+            selected.tap()
+            XCTAssertTrue(selected.isSelected)
+            XCTAssertFalse(other.isSelected)
+            XCTAssertFalse(all.isSelected)
+            XCTAssertTrue(app.staticTexts[content].firstMatch.exists)
+            try auditFilterContrast([all, textFilter, proseFilter])
+        }
+        all.tap()
+        XCTAssertTrue(all.isSelected)
+        try auditFilterContrast([all, textFilter, proseFilter])
+
+        openTab("Search", expecting: "search.list")
+        let mixed = app.buttons["Mixed"]
+        let allTypes = app.buttons["All Types"]
+        mixed.tap()
+        XCTAssertTrue(mixed.isSelected)
+        XCTAssertFalse(allTypes.isSelected)
+        try auditFilterContrast([allTypes, mixed])
+        mixed.tap()
+        XCTAssertTrue(allTypes.isSelected)
+    }
+
+    private func auditFilterContrast(_ filters: [XCUIElement]) throws {
+        let frames = filters.map(\.frame)
+        try app.performAccessibilityAudit(for: .contrast) { issue in
+            guard let frame = issue.element?.frame else { return false }
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            return !frames.contains { $0.contains(center) }
+        }
+    }
+
     // MARK: - Sync settings
 
     /// Diagnostics and Reset Sync both work without consent or an iCloud

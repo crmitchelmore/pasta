@@ -82,7 +82,6 @@ struct SearchView: View {
                     FilterChip(
                         title: type.displayName,
                         icon: type.iconName,
-                        tintColor: type.tintColor,
                         isSelected: selectedFilter == type
                     ) {
                         withAnimation(.easeInOut(duration: 0.2)) {
