@@ -136,7 +136,6 @@ struct EntryListView: View {
                         title: type.displayName,
                         icon: type.iconName,
                         count: typeCounts[type],
-                        tintColor: type.tintColor,
                         isSelected: selectedFilter == type
                     ) {
                         selectedFilter = (selectedFilter == type) ? nil : type
