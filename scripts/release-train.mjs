@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommits } from './release-notes-lib.mjs';
-import { digest, validateManifest, surfaces, notesFor, notesHTML, nextAllocation, canAdvance, newestReconcileSource, receiptDelivered, receiptNeedsRebuild, stableGateSurfaces, alphaPublicationPending, assertStableVersionAdvance, alphaIOSVersion, internalIOSDistribution, releaseTagPrefix } from './release-train-lib.mjs';
+import { digest, validateManifest, surfaces, notesFor, notesHTML, nextAllocation, canAdvance, newestReconcileSource, receiptDelivered, receiptNeedsRebuild, stableGateSurfaces, alphaPublicationPending, assertStableVersionAdvance, alphaIOSVersion, internalIOSDistribution, iosOnlyStableScope, releaseTagPrefix } from './release-train-lib.mjs';
 
 const repo = process.env.GITHUB_REPOSITORY ?? 'crmitchelmore/pasta';
 const run = runReleaseCommand;
@@ -60,13 +60,16 @@ function baseline(all, surface) {
 function ensureRelease(manifest, all) {
     if(all.some(r=>r.tag_name===manifest.tag)) return;
     const bytes=JSON.stringify(manifest,null,2)+'\n';
-    const body=`${manifest.tag}\n\nSource: ${manifest.source}\n\nManifest SHA-256: ${digest(bytes)}\n\n${surfaces.map(s=>`## ${s} ${manifest.surfaces[s].version} (${manifest.surfaces[s].build})\n${manifest.surfaces[s].notes}`).join('\n')}`;
+    const body=`${manifest.tag}\n\nSource: ${manifest.source}\n\nManifest SHA-256: ${digest(bytes)}\n\n${Object.keys(manifest.surfaces).map(s=>`## ${s} ${manifest.surfaces[s].version} (${manifest.surfaces[s].build})\n${manifest.surfaces[s].notes}`).join('\n')}`;
     gh('release','create',manifest.tag,save('release-manifest.json',bytes),'--repo',repo,'--draft','--prerelease','--latest=false','--title',manifest.tag,'--notes-file',save('review.md',body));
 }
-if(command === 'allocate' || command === 'prepare') {
+if(command === 'allocate' || command === 'prepare' || command === 'prepare-ios-stable') {
+    const scoped = command === 'prepare-ios-stable';
+    if (scoped && (process.env.GITHUB_ACTOR !== repo.split('/')[0] || process.env.GITHUB_REF !== 'refs/heads/main'))
+        throw Error('Only the repository owner on main can prepare iOS-only Stable');
     const all=releases();
     const train=command === 'allocate' ? 'alpha' : 'stable';
-    const alpha=train === 'stable' ? manifestFor(required('alpha')) : null;
+    const alpha=train === 'stable' ? manifestFor(required('alpha'), scoped) : null;
     const source=alpha?.source ?? required('source');
     const proof=ci(source);
     const internal=train === 'alpha' && sourceHasInternalHold(source);
@@ -75,7 +78,16 @@ if(command === 'allocate' || command === 'prepare') {
         process.exit(0);
     }
     const distribution=internal ? internalIOSDistribution : undefined;
-    if(alpha) {
+    const physicalReview = scoped ? json(required('physical-review')) : undefined;
+    if (scoped && (alpha.train !== 'alpha' || alpha.distribution !== internalIOSDistribution ||
+        alpha.surfaces.ios.toolchain !== 'Xcode 27.2' ||
+        physicalReview.result !== 'passed' || physicalReview.actor !== process.env.GITHUB_ACTOR ||
+        physicalReview.tag !== alpha.tag || physicalReview.source !== source ||
+        physicalReview.version !== alpha.surfaces.ios.version || physicalReview.build !== alpha.surfaces.ios.build ||
+        !/^[0-9a-f-]{36}$/i.test(physicalReview.appleBuildID) ||
+        !/^\d+$/.test(physicalReview.ciRun) || physicalReview.ciRun !== process.env.GITHUB_RUN_ID))
+        throw Error('Physical review is not bound to the exact Internal Alpha build');
+    if(alpha && !scoped) {
         if(alpha.train !== 'alpha') throw Error('Select an Alpha build');
         const release=all.find(r=>r.tag_name===alpha.tag);
         for(const surface of surfaces) {
@@ -100,16 +112,29 @@ if(command === 'allocate' || command === 'prepare') {
             if(!internal) ensureRelease(same,all); output('tag',same.tag); output('source',source); process.exit(0);
         }
     }
+    if (scoped) {
+        const existing = manifests.find(m => m.publicationScope === iosOnlyStableScope &&
+            m.source === source && m.selectedAlpha === alpha.tag && m.surfaces.ios.version === required('ios-version'));
+        if (existing) {
+            if (existing.physicalReview.appleBuildID !== physicalReview.appleBuildID)
+                throw Error('Existing frozen candidate has different physical review evidence');
+            ensureRelease(existing, all);
+            output('tag', existing.tag);
+            output('source', source);
+            process.exit(0);
+        }
+    }
     const {iosBuild,...allocation}=nextAllocation(ledger,train);
     const tag=`${releaseTagPrefix(train,distribution)}-${allocation.ordinal}`;
     const config=json('Config/ReleasePipeline.json');
     const versions=train === 'alpha'
         ? {mac:config.versions.mac,ios:alphaIOSVersion(config.versions.ios,ledger.filter(m=>m.train === 'stable').map(m=>m.surfaces.ios.version))}
-        : {mac:required('mac-version'),ios:required('ios-version')};
-    const toolchains = {ios: internal ? 'Xcode 27.2' : 'Xcode 27.0', mac: 'Xcode 26.3'};
-    const manifest={schema:1,train,tag,source,distribution,...allocation,createdAt:new Date().toISOString(),ci:proof,
-        selectedAlpha:alpha?.tag ?? null,toolchain:`macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
-    for(const surface of surfaces) {
+        : {mac:scoped ? undefined : required('mac-version'),ios:required('ios-version')};
+    const toolchains = {ios: internal || scoped ? 'Xcode 27.2' : 'Xcode 27.0', mac: 'Xcode 26.3'};
+    const manifest={schema:1,train,tag,source,distribution,
+        ...allocation,...(scoped ? {publicationScope:iosOnlyStableScope,physicalReview,build:iosBuild} : {}),createdAt:new Date().toISOString(),ci:proof,
+        selectedAlpha:alpha?.tag ?? null,toolchain:scoped ? toolchains.ios : `macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
+    for(const surface of scoped ? ['ios'] : surfaces) {
         const platform=surface === 'ios'?'ios':'mac';
         const base=train === 'alpha' ? git('rev-parse', `${source}^1`) : baseline(all,surface);
         git('merge-base','--is-ancestor',base,source);
@@ -119,7 +144,12 @@ if(command === 'allocate' || command === 'prepare') {
         manifest.surfaces[surface]={toolchain:toolchains[platform],build:surface === "mac-direct" ? allocation.build : iosBuild,version:versions[platform],baseline:base,notes,notesHash:digest(notes),storeNotes,storeNotesHash:digest(storeNotes)};
     }
     validateManifest(manifest);
-    if(train === 'stable') assertStableVersionAdvance(versions.mac, all.filter(r=>!r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name)).map(r=>r.tag_name.slice(1)));
+    if(train === 'stable' && !scoped) assertStableVersionAdvance(versions.mac, all.filter(r=>!r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name)).map(r=>r.tag_name.slice(1)));
+    if (scoped) {
+        if (manifest.dependenciesHash !== alpha.dependenciesHash) throw Error('Physical review and Stable dependency locks differ');
+        const published = all.filter(r => !r.draft && !r.prerelease && /^published-ios-v\d+\.\d+\.\d+-b/.test(r.tag_name));
+        assertStableVersionAdvance(versions.ios, published.map(r => r.tag_name.match(/^published-ios-v(.*)-b/)[1]));
+    }
     git('config','user.name','github-actions[bot]'); git('config','user.email','github-actions[bot]@users.noreply.github.com');
     git('tag','-a',tag,source,'-F',save('allocation.json',manifest)); git('push','origin',`refs/tags/${tag}`);
     if(!internal) ensureRelease(manifest,all);
@@ -130,6 +160,9 @@ if(command === 'allocate' || command === 'prepare') {
     if (internalWorker !== (manifest.distribution === internalIOSDistribution) || (internalWorker && surface !== 'ios')) {
         throw Error('Worker does not match the immutable release distribution');
     }
+    const scoped = manifest.publicationScope === iosOnlyStableScope;
+    if ((process.env.IOS_ONLY_STABLE === 'true') !== scoped || (scoped && surface !== 'ios'))
+        throw Error('Worker does not match the immutable iOS-only Stable scope');
     if(!surfaces.includes(surface)) throw Error('Invalid surface');
     if(git('rev-parse','HEAD') !== manifest.source) throw Error('Worker checked out wrong source');
     if(digest(readFileSync('Package.resolved','utf8').trim()) !== manifest.dependenciesHash) throw Error('Dependency lock does not match tested source');
@@ -222,14 +255,14 @@ if(command === 'allocate' || command === 'prepare') {
 } else if(command === 'publish') {
     if(process.env.GITHUB_ACTOR !== repo.split('/')[0]) throw Error('Only the repository owner may approve Stable');
     const manifest=manifestFor(required('tag'));
-    if(manifest.train !== 'stable') throw Error('Stable candidate required');
+    if(manifest.train !== 'stable' || manifest.publicationScope !== undefined) throw Error('Coupled Stable candidate required');
     const bytes=JSON.stringify(manifest,null,2)+'\n';
     if(required('approved-hash') !== digest(bytes)) throw Error('Approval does not match the frozen manifest');
     ci(manifest.source);
     const all=releases();
     for(const release of all.filter(r=>r.tag_name.startsWith('stable-candidate-'))) {
         const newer=manifestFor(release.tag_name);
-        if(newer.ordinal > manifest.ordinal && stableGateSurfaces.some(s=>newer.surfaces[s].version === manifest.surfaces[s].version)) {
+        if(newer.publicationScope === undefined && newer.ordinal > manifest.ordinal && stableGateSurfaces.some(s=>newer.surfaces[s].version === manifest.surfaces[s].version)) {
             throw Error('A newer candidate supersedes this platform/version; prepare it again to select this source explicitly');
         }
     }
@@ -262,7 +295,7 @@ if(command === 'allocate' || command === 'prepare') {
     console.log(`Published verified Stable ${tag}; Apple review follows independently`);
  } else if(command === 'withdraw') {
     const manifest=manifestFor(required('tag'));
-    if(manifest.train !== 'stable') throw Error('Stable only');
+    if(manifest.train !== 'stable' || manifest.publicationScope !== undefined) throw Error('Coupled Stable only');
     const all=releases();
     const approvalAsset=all.find(r=>r.tag_name===manifest.tag)?.assets.find(a=>a.name==='approval.json');
     if(!approvalAsset) process.exit(0);

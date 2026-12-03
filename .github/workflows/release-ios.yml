@@ -21,9 +21,15 @@ jobs:
     name: "Preflight \u2014 iOS E2E (XCUITest)"
     # The github context belongs to the caller in reusable runs, so only a
     # direct dispatch of this workflow has to come from the owner on main.
-    if: github.workflow != 'Release iOS (TestFlight)' || (github.actor == github.repository_owner && github.ref == 'refs/heads/main')
-    runs-on: ${{ (inputs.internal_only && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
+    if: >-
+      (github.workflow != 'Release iOS (TestFlight)' || (github.actor == github.repository_owner && github.ref == 'refs/heads/main')) &&
+      (inputs.ios_only_stable != true ||
+       (github.workflow == 'Prepare iOS-only Stable' && github.actor == github.repository_owner && github.ref == 'refs/heads/main'))
+    runs-on: ${{ ((inputs.internal_only || inputs.ios_only_stable) && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 45
+    outputs:
+      runtime: ${{ steps.duo.outputs.runtime }}
+      sdk: ${{ steps.duo.outputs.sdk }}
     env:
       DERIVED_DATA: .build/ios-derived
       RESULT_BUNDLE: .build/ios-e2e/PastaIOSUITests.xcresult
@@ -35,6 +41,19 @@ jobs:
       with:
         fetch-depth: 0
         ref: ${{ inputs.manifest }}
+    - name: Verify the preflight scope
+      env:
+        MANIFEST: ${{ inputs.manifest }}
+        SCOPED: ${{ inputs.ios_only_stable }}
+        INTERNAL: ${{ inputs.internal_only }}
+      run: |
+        set -euo pipefail
+        scope=$(git for-each-ref --format='%(contents)' "refs/tags/$MANIFEST" | jq -er '.publicationScope // "coupled"')
+        if [ "$SCOPED" = true ]; then
+          test "$INTERNAL" != true && test "$scope" = ios-only
+        else
+          test "$scope" = coupled
+        fi
     # Preflight runs the XCUITest suite on the pristine tagged source, exactly
     # as ci.yml's ios-e2e did for this commit. The frozen manifest is loaded and
     # stamped only in the testflight job below: `configure` replaces the bundled
@@ -42,17 +61,17 @@ jobs:
     # fixture entry the What's New UI test reads and failed every Alpha
     # preflight (alpha-build-1, run 34682319511).
     - name: Select Xcode
-      if: inputs.internal_only != true
+      if: inputs.internal_only != true && inputs.ios_only_stable != true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.0'
     - name: Select Xcode 27.2 for Internal Alpha
-      if: inputs.internal_only == true
+      if: inputs.internal_only == true || inputs.ios_only_stable == true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.2'
     - name: Cache SwiftPM checkouts and build intermediates
-      if: inputs.internal_only != true
+      if: inputs.internal_only != true && inputs.ios_only_stable != true
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: '.build/ios-derived/SourcePackages
@@ -67,7 +86,7 @@ jobs:
           '
     - name: Create iPhone simulator
       env:
-        PASTA_REQUIRED_IOS_SIMULATOR: ${{ inputs.internal_only && 'iPhone Duo' || '' }}
+        PASTA_REQUIRED_IOS_SIMULATOR: ${{ (inputs.internal_only || inputs.ios_only_stable) && 'iPhone Duo' || '' }}
       run: scripts/ci-ios-e2e.sh create-simulator
     - name: Resolve Swift packages
       run: scripts/ci-ios-e2e.sh resolve
@@ -75,6 +94,21 @@ jobs:
       run: scripts/ci-ios-e2e.sh build-for-testing
     - name: Run XCUITests
       run: scripts/ci-ios-e2e.sh test
+    - name: Verify and record native Duo preflight identity
+      id: duo
+      if: inputs.ios_only_stable == true
+      run: |
+        set -euo pipefail
+        test "$(xcodebuild -version | sed -n '1p')" = 'Xcode 27.2'
+        sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+        test "$sdk" = '27.2'
+        runtime=$(xcrun simctl list devices -j | jq -er --arg id "$SIM_UDID" '
+          [.devices | to_entries[] |
+            select(any(.value[]; .udid == $id and .deviceTypeIdentifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")) |
+            .key | capture("\\.iOS-(?<major>27)-(?<minor>[1-9][0-9]*)(-(?<patch>[0-9]+))?(-iPhone[0-9-]+)?$") |
+            [.major,.minor,.patch] | map(select(. != null)) | join(".")] |
+          if length == 1 then .[0] else error("Missing native Duo runtime") end')
+        printf 'runtime=%s\nsdk=%s\n' "$runtime" "$sdk" >> "$GITHUB_OUTPUT"
     - name: Summarise results
       if: always()
       run: scripts/ci-ios-e2e.sh summarise
@@ -99,7 +133,7 @@ jobs:
   testflight:
     name: Archive, Export & Upload to TestFlight
     needs: preflight
-    runs-on: ${{ (inputs.internal_only && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
+    runs-on: ${{ ((inputs.internal_only || inputs.ios_only_stable) && 'xcode-27') || vars.PASTA_IOS_RELEASE_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     steps:
     - name: Checkout code
@@ -107,20 +141,41 @@ jobs:
       with:
         fetch-depth: 0
         ref: ${{ inputs.manifest }}
+    - name: Check out trusted scoped release tooling
+      if: inputs.ios_only_stable == true
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ github.sha }}
+        path: .release-control
+        persist-credentials: false
     - name: Load frozen release manifest
       env:
         MANIFEST: ${{ inputs.manifest }}
         INTERNAL_IOS_ONLY: ${{ inputs.internal_only }}
-      run: node scripts/release-train.mjs configure --tag "$MANIFEST" --surface ios
+        IOS_ONLY_STABLE: ${{ inputs.ios_only_stable }}
+      run: |
+        set -euo pipefail
+        if [ "$IOS_ONLY_STABLE" = true ]; then
+          node .release-control/scripts/release-train.mjs configure --tag "$MANIFEST" --surface ios
+        else
+          node scripts/release-train.mjs configure --tag "$MANIFEST" --surface ios
+        fi
     - name: Stamp isolated release configuration
-      run: python3 scripts/configure-release-train.py
+      env:
+        IOS_ONLY_STABLE: ${{ inputs.ios_only_stable }}
+      run: |
+        if [ "$IOS_ONLY_STABLE" = true ]; then
+          python3 .release-control/scripts/configure-release-train.py
+        else
+          python3 scripts/configure-release-train.py
+        fi
     - name: Select Xcode
-      if: inputs.internal_only != true
+      if: inputs.internal_only != true && inputs.ios_only_stable != true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.0'
     - name: Select Xcode 27.2 for Internal Alpha
-      if: inputs.internal_only == true
+      if: inputs.internal_only == true || inputs.ios_only_stable == true
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.2'
@@ -174,6 +229,16 @@ jobs:
         else
           ruby scripts/release-apple.rb upload-status "$RUNNER_TEMP/release-manifest.json" ios
         fi
+    - name: Refuse to adopt an existing scoped Store upload
+      if: inputs.ios_only_stable == true
+      env:
+        EXISTING_UPLOAD: ${{ steps.existing.outputs.skip_upload }}
+      run: |
+        set -euo pipefail
+        test "$EXISTING_UPLOAD" = false || {
+          echo '::error::This scoped build already exists. Reconcile the original archive receipt before preparing a new allocation.'
+          exit 1
+        }
     - name: Import distribution certificate and provisioning profile
       env:
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -325,6 +390,15 @@ jobs:
         python3 scripts/internal-ios-alpha-export.py "$ARCHIVE_PATH" "$RUNNER_TEMP/release-manifest.json" "$BUILD_DIR/internal-export" "$APPLE_TEAM_ID"
         cp -f "$BUILD_DIR/internal-export/ExportOptions.plist" "$BUILD_DIR/ExportOptions.plist"
         test "$(plutil -extract testFlightInternalTestingOnly raw -o - "$BUILD_DIR/ExportOptions.plist")" = true
+    - name: Verify signed iOS-only Stable archive
+      if: inputs.ios_only_stable == true
+      env:
+        APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        DUO_RUNTIME: ${{ needs.preflight.outputs.runtime }}
+        DUO_SDK: ${{ needs.preflight.outputs.sdk }}
+      run: |
+        python3 .release-control/scripts/ios-stable-archive.py "$ARCHIVE_PATH" \
+          "$RUNNER_TEMP/release-manifest.json" "$BUILD_DIR/ExportOptions.plist" "$RUNNER_TEMP/ios-archive-evidence.json"
     - name: Require every surface gate before TestFlight upload
       if: steps.upload.outputs.enabled == 'true'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -334,6 +408,12 @@ jobs:
           await verifyManifestPublication({ github, ...context.repo, sha: process.env.RELEASE_SHA });
 
           '
+    - name: Recheck exclusive physical Alpha before uploading a scoped Store archive
+      if: inputs.ios_only_stable == true
+      env:
+        APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      run: ruby .release-control/scripts/ios-only-stable.rb upload-preflight "$RUNNER_TEMP/release-manifest.json"
     - name: Export IPA and upload to App Store Connect
       env:
         UPLOAD: ${{ steps.upload.outputs.enabled }}
@@ -418,8 +498,16 @@ jobs:
           '
         retention-days: 7
         if-no-files-found: ignore
+    - name: Record iOS-only Stable build evidence
+      if: inputs.ios_only_stable == true
+      env:
+        APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      run: |
+        ruby .release-control/scripts/ios-only-stable.rb archive-receipt "$RUNNER_TEMP/release-manifest.json" \
+          "$RUNNER_TEMP/ios-archive-evidence.json"
     - name: Verify TestFlight group delivery
-      if: inputs.internal_only != true
+      if: inputs.internal_only != true && inputs.ios_only_stable != true
       env:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -448,6 +536,9 @@ jobs:
         required: true
         type: string
       internal_only:
+        type: boolean
+        default: false
+      ios_only_stable:
         type: boolean
         default: false
   # Retries the iOS surface of an existing manifest on its own, so TestFlight

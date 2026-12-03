@@ -1,0 +1,78 @@
+name: Submit or reconcile iOS-only Stable
+permissions:
+  contents: write
+  actions: read
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Frozen iOS-only stable-candidate-N
+        required: true
+        type: string
+      approved_manifest_sha256:
+        description: Repository owner approval of the exact candidate packet SHA-256
+        required: true
+        type: string
+  schedule:
+    - cron: '57 * * * *'
+jobs:
+  app-store:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+    concurrency:
+      group: pasta-ios-app-store-review
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Apple API key for the job
+        env:
+          KEY_DATA: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEY_DATA" | base64 --decode > "$RUNNER_TEMP/ios-stable-key.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/ios-stable-key.p8" >> "$GITHUB_ENV"
+      - id: select
+        name: Check physical review, immutable approval, signed archive and exact Apple identity
+        env:
+          TAG: ${{ inputs.candidate }}
+          APPROVED_HASH: ${{ inputs.approved_manifest_sha256 }}
+        run: ruby scripts/ios-only-stable.rb prepare-review "$TAG" "$APPROVED_HASH"
+      - name: Check the exact Apple review slot before editing
+        id: review
+        if: steps.select.outputs.tag != ''
+        uses: crmitchelmore/app-ci/actions/app-store-review-gate@9cafc90f6d38ba28a4e19cd9f9c713dd3d1a343f
+        with:
+          app-id: ${{ fromJSON(steps.select.outputs.review_candidate).app }}
+          platform: IOS
+          version: ${{ fromJSON(steps.select.outputs.review_candidate).version }}
+          build: ${{ fromJSON(steps.select.outputs.review_candidate).build }}
+          require: preflight
+      - name: Submit or observe the approved iOS build
+        if: steps.review.outcome == 'success'
+        env:
+          TAG: ${{ steps.select.outputs.tag }}
+        run: ruby scripts/ios-only-stable.rb submit-or-verify "$TAG"
+      - name: Read back the exact build from Apple
+        if: steps.review.outcome == 'success'
+        uses: crmitchelmore/app-ci/actions/app-store-review-gate@9cafc90f6d38ba28a4e19cd9f9c713dd3d1a343f
+        with:
+          app-id: ${{ fromJSON(steps.select.outputs.review_candidate).app }}
+          platform: IOS
+          version: ${{ fromJSON(steps.select.outputs.review_candidate).version }}
+          build: ${{ fromJSON(steps.select.outputs.review_candidate).build }}
+          require: submitted
+      - name: Remove temporary Apple key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ios-stable-key.p8"

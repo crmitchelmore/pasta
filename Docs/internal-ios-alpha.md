@@ -32,3 +32,36 @@ is visible in his existing TestFlight group. Use the
 
 [hosted]: https://github.com/crmitchelmore/pasta/actions/runs/46328171179/job/141555105405
 [inventory]: https://github.com/actions/runner-images/blob/d032f159259e0f0f61f73fdbee28ef807035c7be/images/macos/xcode-27-arm64-Readme.md
+
+## Separate iOS App Store candidate
+
+The **Prepare iOS-only Stable** workflow is an owner-only alternative to the
+coupled Stable train. For the current Duo release, review **Pasta 1.10.1 (1060)** on
+physical hardware, then supply `internal-ios-build-59`, build `1060`, and the Apple
+build ID and delivery run/attempt from its private receipt. Confirm the physical
+result only after checking fold and unfold, rotation, keyboard and sheets,
+accessibility, and real iCloud sync. The workflow reads back the original
+delivery, exact app, build, audience and group before allocating.
+
+Preparation freezes the reviewed source and dependencies, App Store version,
+release notes and physical review into a draft iOS-only manifest. It allocates a
+distinct number from the shared ledger. The iOS worker runs the native Duo suite
+again with Xcode 27.2, verifies the signed device archive and Production
+entitlements, and uses the App Store-eligible export. If the build number already
+exists in Apple, preserve the original upload and reconcile its receipt before
+starting another attempt. The worker records signed archive evidence and the
+exact Apple build ID once Apple validates the upload.
+
+Run **Submit or reconcile iOS-only Stable** with the draft candidate and its exact
+manifest SHA-256 after reviewing its evidence and notes. Its owner approval is
+specific to this scope. The same workflow reconciles approved candidates on a
+schedule and shares the iOS review queue with existing Stable entry points. It
+leaves an occupied or rejected review slot for a human and verifies Apple’s
+attached build ID after submission. App Store release stays set to
+`AFTER_APPROVAL`. The iOS publication baseline advances only after Apple reports
+public availability for that exact build.
+
+The scoped route has no Mac release job, website or Homebrew publisher, or public
+Alpha distribution step. The existing coupled Stable path keeps its Mac
+publication requirement. The Internal Alpha hold and tester configuration are
+independent of this route.

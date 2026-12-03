@@ -12,8 +12,10 @@ version, build = os.environ['RELEASE_VERSION'], os.environ['BUILD_NUMBER']
 assert re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch(r'\d+', build)
 # iOS Alpha is a TestFlight build of the main app record (App Review Guideline
 # 4.3(a)): it keeps the App Store bundle, profile and Production container.
-for filename, container in [('Resources/release.entitlements', config['cloudContainer']),
-                            ('PastaIOS/PastaIOS/PastaIOS.entitlements', config['iosCloudContainer'])]:
+targets = [('PastaIOS/PastaIOS/PastaIOS.entitlements', config['iosCloudContainer'])]
+if os.environ.get('IOS_ONLY_STABLE') != 'true':
+    targets.insert(0, ('Resources/release.entitlements', config['cloudContainer']))
+for filename, container in targets:
     path = Path(filename)
     value = plistlib.loads(path.read_bytes())
     value['com.apple.developer.icloud-container-identifiers'] = [container]

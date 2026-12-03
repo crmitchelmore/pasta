@@ -11,7 +11,7 @@ export function assertReleaseLanesIdle(runs) {
   if (active.length) throw new Error(`Merge blocked by unfinished publication: ${active.map(run => `${run.name ?? run.workflowName} (${run.html_url ?? run.url})`).join(', ')}`);
 }
 
-export const publicationWorkflows = ['ci.yml', 'release.yml', 'release-ios.yml', 'deploy-landing-page.yml', 'alpha-release.yml', 'prepare-stable.yml', 'publish-stable.yml'];
+export const publicationWorkflows = ['ci.yml', 'release.yml', 'release-ios.yml', 'deploy-landing-page.yml', 'alpha-release.yml', 'prepare-stable.yml', 'publish-stable.yml', 'prepare-ios-stable.yml', 'submit-ios-stable.yml'];
 
 // The newest main CI verdict, ignoring runs GitHub cancelled or replaced.
 export async function assertMainGreen({ api, repo, allowRedMain = false }) {

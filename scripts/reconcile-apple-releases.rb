@@ -8,7 +8,9 @@ abort 'Cannot read release ledger' unless status.success?
 failures=[]
 manifests=output.lines.map(&:strip).filter_map do |tag|
   data, result = Open3.capture2('git','for-each-ref','--format=%(contents)',"refs/tags/#{tag}")
-  JSON.parse(data) if result.success?
+  next unless result.success?
+  manifest = JSON.parse(data)
+  manifest if manifest['publicationScope'].nil?
 end
 # Only the newest Alpha can become the tester build. Submitting superseded
 # Alphas would spend Apple's limited beta review slots on stale binaries.
