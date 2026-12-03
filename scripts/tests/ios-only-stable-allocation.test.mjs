@@ -47,7 +47,7 @@ fs.appendFileSync(process.env.CALL_LOG, JSON.stringify(a) + '\\n');
 if (a[0] === 'api' && a.includes('--paginate')) console.log('[]');
 else if (a[0] === 'api' && a[1].includes('/actions/workflows/ci.yml/')) {
     console.log(JSON.stringify({workflow_runs:[{id:99,run_attempt:2,run_number:99,status:'completed',conclusion:'success',head_repository:{full_name:'owner/pasta'}}]}));
-} else if (a[0] === 'release' && a[1] === 'create' && a[2] === 'stable-candidate-1' && a.includes('--draft')) {
+} else if (a[0] === 'release' && a[1] === 'create' && ['stable-candidate-1','stable-candidate-2'].includes(a[2]) && a.includes('--draft')) {
     process.exit(0);
 } else process.exit(4);
 `, {mode:0o755});
@@ -71,11 +71,29 @@ else if (a[0] === 'api' && a[1].includes('/actions/workflows/ci.yml/')) {
     assert.deepEqual(git('tag', '--list').split('\n'), ['internal-ios-build-59','stable-candidate-1']);
     assert.throws(() => run('publish','--tag','stable-candidate-1','--approved-hash','f'.repeat(64)), /Coupled Stable/);
     assert.throws(() => run('withdraw','--tag','stable-candidate-1'), /Coupled Stable/);
+    const original = git('for-each-ref','--format=%(contents)','refs/tags/stable-candidate-1');
+    const replacementProof = join(dir, 'unstarted.json');
+    const replacement = [...prepare, '--unstarted-replacement', replacementProof];
+    const link = {tag:candidate.tag, manifestHash:digest(JSON.stringify(candidate,null,2)+'\n'),
+        intentHash:'d'.repeat(64), run:42, attempt:1};
+    writeFileSync(replacementProof, JSON.stringify({...link, manifestHash:'b'.repeat(64)}));
+    assert.throws(() => run(...replacement), /current frozen iOS-only allocation/);
+    writeFileSync(replacementProof, JSON.stringify(link));
+    assert.match(run(...replacement), /tag=stable-candidate-2/);
+    assert.match(run(...replacement), /tag=stable-candidate-2/);
+    writeFileSync(replacementProof, JSON.stringify({...link, attempt:2}));
+    assert.throws(() => run(...replacement), /current frozen iOS-only allocation/);
+    assert.match(run(...prepare), /tag=stable-candidate-2/);
+    assert.equal(git('for-each-ref','--format=%(contents)','refs/tags/stable-candidate-1'), original);
+    const replacementCandidate = JSON.parse(git('for-each-ref','--format=%(contents)','refs/tags/stable-candidate-2'));
+    assert.equal(replacementCandidate.surfaces.ios.build, '1062');
+    assert.deepEqual(replacementCandidate.replacesUnstarted, link);
+    assert.deepEqual(git('tag', '--list').split('\n'), ['internal-ios-build-59','stable-candidate-1','stable-candidate-2']);
     const mutations = readFileSync(callLog,'utf8').trim().split('\n').map(JSON.parse)
         .filter(([command]) => command !== 'api');
     assert.ok(mutations.length > 0);
     assert.ok(mutations.every(([command,action,tag,...options]) =>
-        command === 'release' && action === 'create' && tag === 'stable-candidate-1' &&
+        command === 'release' && action === 'create' && ['stable-candidate-1','stable-candidate-2'].includes(tag) &&
         options.includes('--draft') && options.includes('--latest=false')));
 });
 

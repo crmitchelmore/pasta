@@ -79,6 +79,11 @@ if(command === 'allocate' || command === 'prepare' || command === 'prepare-ios-s
     }
     const distribution=internal ? internalIOSDistribution : undefined;
     const physicalReview = scoped ? json(required('physical-review')) : undefined;
+    const replacement = scoped && option('unstarted-replacement') ? json(required('unstarted-replacement')) : undefined;
+    if (replacement && (!/^stable-candidate-[1-9]\d*$/.test(replacement.tag) ||
+        !/^[a-f0-9]{64}$/.test(replacement.manifestHash) || !/^[a-f0-9]{64}$/.test(replacement.intentHash) ||
+        ![replacement.run, replacement.attempt].every(value => Number.isSafeInteger(value) && value > 0)))
+        throw Error('Invalid unstarted replacement proof');
     if (scoped && (alpha.train !== 'alpha' || alpha.distribution !== internalIOSDistribution ||
         alpha.surfaces.ios.toolchain !== 'Xcode 27.2' ||
         physicalReview.result !== 'passed' || physicalReview.actor !== process.env.GITHUB_ACTOR ||
@@ -113,15 +118,31 @@ if(command === 'allocate' || command === 'prepare' || command === 'prepare-ios-s
         }
     }
     if (scoped) {
-        const existing = manifests.find(m => m.publicationScope === iosOnlyStableScope &&
-            m.source === source && m.selectedAlpha === alpha.tag && m.surfaces.ios.version === required('ios-version'));
+        const version = required('ios-version');
+        const existing = manifests.filter(m => m.publicationScope === iosOnlyStableScope &&
+            m.source === source && m.selectedAlpha === alpha.tag && m.surfaces.ios.version === version)
+            .sort((a,b) => b.ordinal-a.ordinal)[0];
         if (existing) {
             if (existing.physicalReview.appleBuildID !== physicalReview.appleBuildID)
                 throw Error('Existing frozen candidate has different physical review evidence');
-            ensureRelease(existing, all);
-            output('tag', existing.tag);
-            output('source', source);
-            process.exit(0);
+            const replacingExisting = replacement && existing.tag === replacement.tag;
+            if (replacement) {
+                const original = manifests.find(m => m.tag === replacement.tag);
+                const newestForVersion = manifests.filter(m => m.surfaces.ios.version === version)
+                    .sort((a,b) => b.ordinal-a.ordinal)[0];
+                if (!original || digest(JSON.stringify(original,null,2)+'\n') !== replacement.manifestHash ||
+                    existing.tag !== newestForVersion?.tag ||
+                    (!replacingExisting && JSON.stringify(existing.replacesUnstarted) !== JSON.stringify(replacement)))
+                    throw Error('Replacement does not match the current frozen iOS-only allocation');
+            }
+            if (!replacingExisting) {
+                ensureRelease(existing, all);
+                output('tag', existing.tag);
+                output('source', source);
+                process.exit(0);
+            }
+        } else if (replacement) {
+            throw Error('No matching frozen iOS-only allocation to replace');
         }
     }
     const {iosBuild,...allocation}=nextAllocation(ledger,train);
@@ -132,7 +153,8 @@ if(command === 'allocate' || command === 'prepare' || command === 'prepare-ios-s
         : {mac:scoped ? undefined : required('mac-version'),ios:required('ios-version')};
     const toolchains = {ios: internal || scoped ? 'Xcode 27.2' : 'Xcode 27.0', mac: 'Xcode 26.3'};
     const manifest={schema:1,train,tag,source,distribution,
-        ...allocation,...(scoped ? {publicationScope:iosOnlyStableScope,physicalReview,build:iosBuild} : {}),createdAt:new Date().toISOString(),ci:proof,
+        ...allocation,...(scoped ? {publicationScope:iosOnlyStableScope,physicalReview,build:iosBuild} : {}),
+        ...(replacement ? {replacesUnstarted: replacement} : {}),createdAt:new Date().toISOString(),ci:proof,
         selectedAlpha:alpha?.tag ?? null,toolchain:scoped ? toolchains.ios : `macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
     for(const surface of scoped ? ['ios'] : surfaces) {
         const platform=surface === 'ios'?'ios':'mac';

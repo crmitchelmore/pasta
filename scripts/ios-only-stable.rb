@@ -186,7 +186,7 @@ module IOSOnlyStable
         .map { |line| line.sub(/\A\d{4}-\d{2}-\d{2}T\S+ /, '') }.join
     end
 
-    def verify_signed_archive_run(intent)
+    def verified_archive_job(intent)
       run_id, attempt = intent.values_at('run', 'attempt').map { |value| Integer(value) }
       run = api("actions/runs/#{run_id}/attempts/#{attempt}")
       raise 'Untrusted original upload attempt' unless owner_run?(run, 'prepare-ios-stable') &&
@@ -204,7 +204,19 @@ module IOSOnlyStable
       raise 'Original upload did not pass its archive and release gates' unless
         required.all? { |name| steps.any? { |step| step.values_at('name', 'conclusion') == [name, 'success'] } } &&
         job_log_payload(job).lines.map(&:strip).include?(IOSOnlyStable.upload_marker(intent))
-      upload = steps.find { |step| step['name'] == UPLOAD_STEP }
+      job
+    end
+
+    def verify_unstarted_upload(intent)
+      job = verified_archive_job(intent)
+      exports = job.fetch('steps').select { |step| step['name'] == UPLOAD_STEP }
+      raise 'GitHub does not prove export was skipped; reconcile the original upload' unless
+        exports.size == 1 && exports.first.values_at('status', 'conclusion') == %w[completed skipped]
+    end
+
+    def verify_signed_archive_run(intent)
+      job = verified_archive_job(intent)
+      upload = job.fetch('steps').find { |step| step['name'] == UPLOAD_STEP }
       raise 'The original upload never started' unless upload && %w[success failure cancelled timed_out].include?(upload['conclusion'])
       started = upload['started_at']
       raise 'No original upload start time was recorded' unless started
@@ -341,6 +353,19 @@ module IOSOnlyStable
       raise 'Archive was not produced by this release attempt' unless intent.values_at('run', 'attempt') == [Integer(run), Integer(attempt)]
       @github.write_asset(candidate.fetch('tag'), UPLOAD_INTENT, intent)
       puts IOSOnlyStable.upload_marker(intent)
+    end
+
+    def replacement_proof(candidate)
+      verify_physical_evidence(candidate)
+      tag = candidate.fetch('tag')
+      raise 'A receipt or approval already exists for this candidate' if
+        @github.asset(tag, EVIDENCE, optional: true) || @github.draft_approval(tag)
+      intent = @github.asset(tag, UPLOAD_INTENT)
+      verify_intent(candidate, intent)
+      @github.verify_unstarted_upload(intent)
+      raise 'App Store Connect already has this build; recover its receipt' if apple_delivery(candidate).build
+      {'tag'=>tag, 'manifestHash'=>IOSOnlyStable.manifest_hash(candidate),
+       'intentHash'=>IOSOnlyStable.manifest_hash(intent), 'run'=>intent.fetch('run'), 'attempt'=>intent.fetch('attempt')}
     end
 
     def archive_receipt(candidate, expected_apple_id: nil, current_attempt: nil)
@@ -505,6 +530,12 @@ if $PROGRAM_NAME == __FILE__
     raise 'Receipt recovery requires the owner’s dispatch' unless ENV.fetch('GITHUB_ACTOR') == github.owner &&
       github.owner_dispatch?(ENV.fetch('GITHUB_RUN_ID'), 'recover-ios-stable-upload')
     route.archive_receipt(github.manifest(tag), expected_apple_id: apple_id)
+  when 'verify-unstarted-replacement'
+    tag, output = arguments
+    raise 'Replacement requires the owner’s preparation dispatch' unless ENV.fetch('GITHUB_ACTOR') == github.owner &&
+      github.owner_dispatch?(ENV.fetch('GITHUB_RUN_ID'), 'prepare-ios-stable')
+    proof = route.replacement_proof(github.manifest(tag))
+    File.write(output, JSON.pretty_generate(proof) + "\n")
   when 'approve'
     tag, hash = arguments
     route.approve(github.manifest(tag), ENV.fetch('GITHUB_ACTOR'), hash, ENV.fetch('GITHUB_RUN_ID'))

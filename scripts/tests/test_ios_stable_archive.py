@@ -3,6 +3,9 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -16,6 +19,24 @@ spec.loader.exec_module(archive)
 
 
 class IOSStableArchiveTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS codesign is required")
+    def test_extracts_cdhash_from_real_signed_fixture(self):
+        with TemporaryDirectory() as directory:
+            fixture = Path(directory) / "SignedFixture.app"
+            contents = fixture / "Contents"
+            executable = contents / "MacOS/signed-fixture"
+            executable.parent.mkdir(parents=True)
+            shutil.copyfile("/usr/bin/true", executable)
+            executable.chmod(0o755)
+            (contents / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": "com.pasta.test-fixture",
+                "CFBundleExecutable": executable.name,
+                "CFBundlePackageType": "APPL",
+            }))
+            subprocess.run(["codesign", "--force", "--sign", "-", str(fixture)], check=True, capture_output=True)
+            subprocess.run(["codesign", "--verify", "--strict", str(fixture)], check=True, capture_output=True)
+            self.assertRegex(archive.signed_app_cdhash(fixture), r"^[a-f0-9]{40}$")
+
     def test_only_scoped_native_store_export_can_supply_archive_evidence(self):
         candidate = {"publicationScope": "ios-only", "train": "stable",
                      "surfaces": {"ios": {"toolchain": "Xcode 27.2"}}}
@@ -55,6 +76,7 @@ class IOSStableArchiveTest(unittest.TestCase):
                   patch.object(archive.internal_archive, "capture") as capture):
                 capture.return_value = SimpleNamespace(stderr=b"unrelated\nCDHash=" + b"e" * 40 + b"\n")
                 archive.main(signed, manifest, export, receipt)
+                capture.assert_called_once_with("codesign", "-dvvv", str(signed / "Products/Applications/PastaIOS.app"))
                 intent = json.loads(receipt.read_text())
                 self.assertEqual((intent["tag"], intent["manifestHash"], intent["signedAppCDHash"],
                                   intent["run"], intent["attempt"]),

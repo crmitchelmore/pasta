@@ -33,6 +33,11 @@ on:
         description: Intended numeric App Store version
         required: true
         type: string
+      replace_unstarted_candidate:
+        description: Reserve only a fresh build for this candidate after proving its export was skipped
+        required: false
+        default: ''
+        type: string
 concurrency:
   group: pasta-ios-app-store-review
   queue: max
@@ -63,6 +68,7 @@ jobs:
           DELIVERY_RUN: ${{ inputs.alpha_delivery_run }}
           DELIVERY_ATTEMPT: ${{ inputs.alpha_delivery_attempt }}
           IOS_VERSION: ${{ inputs.ios_version }}
+          REPLACE_UNSTARTED: ${{ inputs.replace_unstarted_candidate }}
         run: |
           set -euo pipefail
           umask 077
@@ -72,17 +78,27 @@ jobs:
           printf '%s' "$KEY_DATA" | base64 --decode > "$ASC_KEY_PATH"
           ruby scripts/ios-only-stable.rb physical-review "$ALPHA" "$REVIEWED_BUILD" "$APPLE_BUILD_ID" \
             "$DELIVERY_RUN" "$DELIVERY_ATTEMPT" "$IOS_VERSION" "$RUNNER_TEMP/physical-review.json"
+          if [ -n "$REPLACE_UNSTARTED" ]; then
+            ruby scripts/ios-only-stable.rb verify-unstarted-replacement "$REPLACE_UNSTARTED" "$RUNNER_TEMP/unstarted-replacement.json"
+          fi
       - name: Allocate only the iOS store build
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           ALPHA: ${{ inputs.alpha }}
           IOS_VERSION: ${{ inputs.ios_version }}
+          REPLACE_UNSTARTED: ${{ inputs.replace_unstarted_candidate }}
         run: |
+          set -euo pipefail
+          replacement=()
+          if [ -n "$REPLACE_UNSTARTED" ]; then
+            replacement=(--unstarted-replacement "$RUNNER_TEMP/unstarted-replacement.json")
+          fi
           node scripts/release-train.mjs prepare-ios-stable --alpha "$ALPHA" --ios-version "$IOS_VERSION" \
-            --physical-review "$RUNNER_TEMP/physical-review.json"
+            --physical-review "$RUNNER_TEMP/physical-review.json" "${replacement[@]}"
   ios:
     needs: prepare
+    if: inputs.replace_unstarted_candidate == ''
     uses: ./.github/workflows/release-ios.yml
     with:
       manifest: ${{ needs.prepare.outputs.tag }}

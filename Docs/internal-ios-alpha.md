@@ -61,6 +61,23 @@ the frozen app/version/build within the original upload window. The workflow
 can only record or confirm the receipt on the GitHub draft. If Apple has yet to
 show the build, retry receipt recovery once processing finishes.
 
+If the intent was saved and export was skipped, use **Prepare iOS-only Stable**
+with the same reviewed Alpha and App Store version and set
+`replace_unstarted_candidate` to the original tag. The owner-only reservation
+runs under the release and allocation queues. It requires the signed intent
+and the original GitHub attempt to prove export was skipped. It also requires
+an empty App Store Connect result for the original app, version and build and
+an original draft with neither a final receipt nor approval. If export started
+or GitHub cannot establish that it was skipped, hold the reservation and
+reconcile the original upload.
+
+The reservation creates a draft with a fresh number from the shared ledger and
+records the original tag, manifest and intent digests, and Actions attempt.
+Keep the original tag, draft, signed intent and Actions evidence for audit.
+The reservation workflow skips the
+archive and uploader. A later normal preparation with the replacement field
+blank selects the fresh candidate and runs the full native and signing gates.
+
 Run **Approve or reconcile iOS-only Stable** with the draft candidate and its exact
 manifest SHA-256 after reviewing its evidence and notes. This dispatch records
 approval. The next scheduled run requires a successful owner dispatch and a

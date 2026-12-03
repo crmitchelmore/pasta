@@ -53,6 +53,10 @@ class IOSOnlyStableTest < Minitest::Test
       raise 'untrusted signed archive' unless evidence == @trusted_intent
       UPLOAD_WINDOW
     end
+    attr_accessor :unstarted_upload
+    def verify_unstarted_upload(intent)
+      raise 'export was not skipped' unless @unstarted_upload && intent == @trusted_intent
+    end
     def asset(tag, name, optional: false)
       raise 'unexpected asset location' unless tag == @candidate['tag']
       optional ? @assets[name] : @assets.fetch(name)
@@ -69,7 +73,7 @@ class IOSOnlyStableTest < Minitest::Test
 
   class AppleFixture
     attr_reader :requests, :writes, :version, :store, :beta
-    attr_accessor :attached_id, :post_readback_id, :store_group, :direct_store
+    attr_accessor :attached_id, :post_readback_id, :store_group, :direct_store, :store_missing
     def initialize
       @requests, @writes, @items = [], [], []
       @published = {'id'=>'public', 'attributes'=>{'platform'=>'IOS','versionString'=>'1.10','appStoreState'=>'READY_FOR_SALE'}}
@@ -102,7 +106,7 @@ class IOSOnlyStableTest < Minitest::Test
       when /\A\/v1\/builds\?/
         query = URI.decode_www_form(URI.parse(path).query).to_h
         raise 'wrong Apple tuple' unless query['filter[app]'] == '6759037470' && query['filter[preReleaseVersion.version]'] == STORE_VERSION
-        [query['filter[version]'] == '1060' ? @beta : @store]
+        [query['filter[version]'] == '1060' ? @beta : (@store unless @store_missing)].compact
       when '/v1/apps/6759037470/betaGroups?limit=200'
         [{'id'=>'internal','attributes'=>{'name'=>'Internal Alpha','isInternalGroup'=>true,'hasAccessToAllBuilds'=>false}},
          {'id'=>'other','attributes'=>{'name'=>'Public Alpha','isInternalGroup'=>false}}]
@@ -302,6 +306,25 @@ class IOSOnlyStableTest < Minitest::Test
     assert_empty @apple.writes
   end
 
+  def test_replacement_proof_requires_skipped_export_and_absent_apple_build
+    @github.unstarted_upload = true
+    @apple.store_missing = true
+    assert_raises(RuntimeError) { @route.replacement_proof(@candidate) }
+    @github.assets.delete(IOSOnlyStable::EVIDENCE)
+    @github.unstarted_upload = false
+    assert_raises(RuntimeError) { @route.replacement_proof(@candidate) }
+    @github.unstarted_upload = true
+    @apple.store_missing = false
+    assert_raises(RuntimeError) { @route.replacement_proof(@candidate) }
+    @apple.store_missing = true
+    intent = @github.assets.fetch(IOSOnlyStable::UPLOAD_INTENT)
+    assert_equal({'tag'=>@candidate['tag'], 'manifestHash'=>IOSOnlyStable.manifest_hash(@candidate),
+                  'intentHash'=>IOSOnlyStable.manifest_hash(intent), 'run'=>88, 'attempt'=>1}, @route.replacement_proof(@candidate))
+    assert @github.assets.key?(IOSOnlyStable::UPLOAD_INTENT)
+    assert_empty @github.events
+    assert_empty @apple.writes
+  end
+
   def test_recovery_rejects_wrong_uuid_untrusted_archive_or_outside_upload_window
     @github.assets.delete(IOSOnlyStable::EVIDENCE)
     assert_raises(RuntimeError) { @route.archive_receipt(@candidate, expected_apple_id: BETA_ID) }
@@ -354,6 +377,7 @@ class IOSOnlyStableWorkflowTest < Minitest::Test
     assert_equal %w[prepare ios], prepare.fetch('jobs').keys
     ios = prepare['jobs'].fetch('ios')
     assert_equal 'prepare', ios['needs']
+    assert_equal "inputs.replace_unstarted_candidate == ''", ios['if']
     assert_equal true, ios.dig('with','ios_only_stable')
     assert_equal './.github/workflows/release-ios.yml', ios['uses']
     assert_equal ['workflow_dispatch'], (recovery['on'] || recovery[true]).keys
@@ -442,7 +466,13 @@ class IOSOnlyStableWorkflowTest < Minitest::Test
     assert_raises(RuntimeError) { github.verify_signed_archive_run(intent.merge('signedAppCDHash'=>'f'*40)) }
     upload['conclusion'] = 'skipped'
     assert_raises(RuntimeError) { github.verify_signed_archive_run(intent) }
+    upload['status'] = 'completed'
+    github.verify_unstarted_upload(intent)
+    archive.fetch('steps').pop
+    assert_raises(RuntimeError) { github.verify_unstarted_upload(intent) }
+    archive.fetch('steps') << upload
     upload['conclusion'] = 'success'
+    assert_raises(RuntimeError) { github.verify_unstarted_upload(intent) }
     run['status'] = 'in_progress'
     assert_raises(RuntimeError) { github.verify_signed_archive_run(intent) }
   end

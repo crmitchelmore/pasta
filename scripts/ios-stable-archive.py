@@ -29,6 +29,14 @@ def verify_candidate(manifest, runtime, preflight_sdk, options):
         raise ValueError("Export is not a separately numbered App Store-eligible upload")
 
 
+def signed_app_cdhash(app):
+    identity = internal_archive.capture("codesign", "-dvvv", str(app)).stderr.decode()
+    cdhash = re.search(r"^CDHash=([a-f0-9]{40})$", identity, re.MULTILINE)
+    if not cdhash:
+        raise ValueError("Missing signed archive code directory hash")
+    return cdhash[1]
+
+
 def main(archive, manifest_path, export, receipt):
     raw_manifest = manifest_path.read_bytes()
     manifest = json.loads(raw_manifest)
@@ -42,14 +50,10 @@ def main(archive, manifest_path, export, receipt):
             or options.get("provisioningProfiles") != {"com.pasta.ios": profile["UUID"]}):
         raise ValueError("The signed device archive must use the same SDK and distribution profile")
     app = archive / "Products/Applications/PastaIOS.app"
-    identity = internal_archive.capture("codesign", "-dvv", str(app)).stderr.decode()
-    cdhash = re.search(r"^CDHash=([a-f0-9]{40})$", identity, re.MULTILINE)
-    if not cdhash:
-        raise ValueError("Missing signed archive code directory hash")
     evidence = dict(tag=manifest["tag"], manifestHash=hashlib.sha256(raw_manifest).hexdigest(), source=manifest["source"],
                     version=item["version"], build=item["build"], bundle="com.pasta.ios",
                     toolchain=item["toolchain"], sdk=sdk, device="iPhone Duo", runtime=runtime,
-                    signedArchiveVerified=True, signedAppCDHash=cdhash[1], run=int(os.environ["GITHUB_RUN_ID"]),
+                    signedArchiveVerified=True, signedAppCDHash=signed_app_cdhash(app), run=int(os.environ["GITHUB_RUN_ID"]),
                     attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]))
     receipt.write_text(json.dumps(evidence) + "\n")
 
