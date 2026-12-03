@@ -11,10 +11,11 @@ on:
       - .github/scripts/openai-api-review.py
       - .github/scripts/test_openai_api_review.py
       - .github/workflows/openai-api-review*.yml
-permissions:
-  contents: read
+permissions: {}
 jobs:
   test:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

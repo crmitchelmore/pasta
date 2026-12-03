@@ -5,7 +5,26 @@ Responses API. This uses the API organization associated with
 `OPENAI_REVIEW_API_KEY`, including eligible claimed ChatGPT subscription API
 credits. It does not use Codex CLI or signed-in Codex usage.
 
-Automatic reviews run on non-draft PRs targeting main from owner/member/collaborator
+The reviewer ships disabled. With the repository Actions variable
+`OPENAI_API_REVIEW_ENABLED` absent or set to `false`, the review job is skipped
+before runner assignment, secret injection, or reading PR files. The offline
+checks job has only contents read access, and uses mocked requests.
+
+After explicitly approving PR patch transfer, the write permission for advisory
+GitHub reviews, and usage of the linked API organisation's balance, a repository
+maintainer can opt in under **Settings → Secrets and variables → Actions →
+Variables** by setting the repository variable `OPENAI_API_REVIEW_ENABLED` to
+`true`. This enables both automatic review and manual dispatch from `main`.
+Set it to `false` or remove it to stop new review jobs. Cancel any jobs already
+running if an immediate stop is needed.
+
+Keep the filename `openai-api-review-opt-in.yml`. The original PR filename,
+`openai-api-review.yml`, must stay absent from the default branch. GitHub allows
+manual dispatch against a selected ref once the workflow is on the default
+branch. The new filename keeps the old, ungated workflow at that earlier PR ref
+from being registered for dispatch.
+
+Once enabled, automatic reviews run on non-draft PRs targeting main from owner/member/collaborator
 branches in this repository, including new commits. Maintainers can select
 **Actions → OpenAI API Review → Run workflow** and enter an open PR number for a
 manual review, including forks. Each head commit gets at most one completed bot
@@ -33,7 +52,7 @@ a subscription-credit-only ledger or a monthly dollar ceiling. Monitor the linke
 organization's billing and disable this workflow if you want to stop review spend.
 
 Validation: `python3 .github/scripts/test_openai_api_review.py` and
-`actionlint .github/workflows/openai-api-review.yml`.
+`actionlint .github/workflows/openai-api-review-opt-in.yml .github/workflows/openai-api-review-tests.yml`.
 
 References: [subscription API credits](https://developers.openai.com/api/docs/guides/chatgpt-api-credits),
 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create).

@@ -100,6 +100,10 @@ def render(data, selected, omitted, sha, usage):
 
 
 def main():
+    if os.environ.get('OPENAI_API_REVIEW_ENABLED', '').lower() != 'true':
+        print('OpenAI API review is disabled')
+        return
+
     number = os.environ.get('PR_NUMBER', '')
     if not number.isdecimal() or int(number) < 1:
         raise RuntimeError('A positive PR number is required')
