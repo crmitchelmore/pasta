@@ -9,6 +9,10 @@ module IOSOnlyStable
   UUID = /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
   APPROVAL = 'ios-only-approval.json'
   EVIDENCE = 'ios-archive-evidence.json'
+  UPLOAD_INTENT = 'ios-signed-upload-intent.json'
+  APPROVAL_STEP = 'Record exact owner approval'
+  UPLOAD_INTENT_STEP = 'Record signed iOS-only upload intent'
+  UPLOAD_STEP = 'Export IPA and upload to App Store Connect'
   SUBMITTED_STATES = %w[WAITING_FOR_REVIEW IN_REVIEW PENDING_DEVELOPER_RELEASE PROCESSING_FOR_DISTRIBUTION PROCESSING_FOR_APP_STORE PENDING_APPLE_RELEASE READY_FOR_SALE READY_FOR_DISTRIBUTION].freeze
 
   def self.manifest_hash(manifest)
@@ -119,9 +123,29 @@ module IOSOnlyStable
     def owner_dispatch?(run_id, workflow)
       return false unless /\A[1-9]\d*\z/.match?(run_id.to_s)
       run = api("actions/runs/#{Integer(run_id)}")
+      owner_run?(run, workflow) && %w[in_progress completed].include?(run['status'])
+    end
+
+    def owner_run?(run, workflow)
       run.values_at('path','event','head_branch') == [".github/workflows/#{workflow}.yml", 'workflow_dispatch', 'main'] &&
         run.dig('actor','login') == owner && run.dig('head_repository','full_name') == repo &&
-        %w[in_progress completed].include?(run['status'])
+        run.dig('triggering_actor','login') == owner
+    end
+
+    def approval_verified?(tag, hash, run_id)
+      return false unless /\A[1-9]\d*\z/.match?(run_id.to_s)
+      run = api("actions/runs/#{Integer(run_id)}")
+      return false unless owner_run?(run, 'submit-ios-stable') && run.values_at('status', 'conclusion') == %w[completed success]
+      jobs = attempt_jobs(run_id, run.fetch('run_attempt'))
+      matches = jobs.select { |row| row['name'] == 'app-store' }
+      job = matches.first
+      matches.size == 1 && job['conclusion'] == 'success' &&
+        job.fetch('steps').any? { |step| step.values_at('name', 'conclusion') == [APPROVAL_STEP, 'success'] } &&
+        job_log_payload(job).lines.map(&:strip).include?(IOSOnlyStable.approval_marker(tag, hash))
+    end
+
+    def attempt_jobs(id, attempt)
+      api("actions/runs/#{Integer(id)}/attempts/#{Integer(attempt)}/jobs?per_page=100").fetch('jobs')
     end
 
     def verify_ci(manifest)
@@ -162,15 +186,38 @@ module IOSOnlyStable
         .map { |line| line.sub(/\A\d{4}-\d{2}-\d{2}T\S+ /, '') }.join
     end
 
-    def verify_signed_archive_run(evidence)
-      jobs = run_jobs(evidence.fetch('run'), evidence.fetch('attempt'), 'prepare-ios-stable', 'workflow_dispatch')
+    def verify_signed_archive_run(intent)
+      run_id, attempt = intent.values_at('run', 'attempt').map { |value| Integer(value) }
+      run = api("actions/runs/#{run_id}/attempts/#{attempt}")
+      raise 'Untrusted original upload attempt' unless owner_run?(run, 'prepare-ios-stable') &&
+        run.values_at('run_attempt', 'status') == [attempt, 'completed'] &&
+        %w[success failure cancelled timed_out].include?(run['conclusion'])
+      jobs = attempt_jobs(run_id, attempt)
       success_job(jobs, 'ios / Preflight — iOS E2E (XCUITest)',
                   ['Select Xcode 27.2 for Internal Alpha', 'Run XCUITests', 'Verify and record native Duo preflight identity'])
-      job = success_job(jobs, 'ios / Archive, Export & Upload to TestFlight',
-                        ['Verify signed iOS-only Stable archive', 'Export IPA and upload to App Store Connect', 'Record iOS-only Stable build evidence'])
-      raise 'Signed archive receipt is not from the selected successful run' unless
-        job_log_payload(job).lines.map(&:strip).include?("Verified iOS-only Stable archive receipt #{evidence['manifestHash']}")
+      matches = jobs.select { |row| row['name'] == 'ios / Archive, Export & Upload to TestFlight' }
+      job = matches.first
+      raise 'Missing the original signed archive job' unless matches.size == 1 && job['status'] == 'completed'
+      steps = job.fetch('steps')
+      required = ['Verify signed iOS-only Stable archive', 'Require every surface gate before TestFlight upload',
+                  'Recheck exclusive physical Alpha before uploading a scoped Store archive', UPLOAD_INTENT_STEP]
+      raise 'Original upload did not pass its archive and release gates' unless
+        required.all? { |name| steps.any? { |step| step.values_at('name', 'conclusion') == [name, 'success'] } } &&
+        job_log_payload(job).lines.map(&:strip).include?(IOSOnlyStable.upload_marker(intent))
+      upload = steps.find { |step| step['name'] == UPLOAD_STEP }
+      raise 'The original upload never started' unless upload && %w[success failure cancelled timed_out].include?(upload['conclusion'])
+      started = upload['started_at']
+      raise 'No original upload start time was recorded' unless started
+      Time.iso8601(started)..Time.iso8601(upload['completed_at'] || job.fetch('completed_at'))
     end
+  end
+
+  def self.approval_marker(tag, hash)
+    "Approved iOS-only Stable candidate #{tag} #{hash}"
+  end
+
+  def self.upload_marker(intent)
+    "Verified iOS-only Stable upload intent #{manifest_hash(intent)}"
   end
 
   class Delivery
@@ -236,7 +283,7 @@ module IOSOnlyStable
       alpha = @github.manifest(candidate.fetch('selectedAlpha'))
       beta = alpha.fetch('surfaces').fetch('ios')
       raise 'Physical review does not match the selected Internal Alpha' unless
-        alpha['train'] == 'alpha' && alpha['distribution'] == 'internal-testflight-only' &&
+        alpha['train'] == 'alpha' && alpha['distribution'] == 'internal-testflight-only' && beta['toolchain'] == 'Xcode 27.2' &&
         physical.values_at('result', 'actor', 'tag', 'source', 'version', 'build') ==
           ['passed', @github.owner, alpha['tag'], alpha['source'], beta['version'], beta['build']] &&
         UUID.match?(physical['appleBuildID']) && alpha.values_at('source', 'dependenciesHash') == candidate.values_at('source', 'dependenciesHash')
@@ -248,9 +295,8 @@ module IOSOnlyStable
       alpha
     end
 
-    def exact_evidence(candidate)
+    def verify_upload_candidate(candidate)
       alpha = verify_physical_evidence(candidate)
-      physical = candidate.fetch('physicalReview')
       ios = candidate.fetch('surfaces').fetch('ios')
       beta = alpha.fetch('surfaces').fetch('ios')
       ledger = @github.ledger
@@ -259,21 +305,73 @@ module IOSOnlyStable
           (other['train'] == 'stable' && other['ordinal'] > candidate['ordinal'] && other.dig('surfaces','ios','version') == ios['version']))
       end
       raise 'App Store build must be newer than the reviewed Alpha' unless Integer(ios['build']) > Integer(beta['build'])
-      evidence = @github.asset(candidate['tag'], EVIDENCE)
+      alpha
+    end
+
+    def verify_intent(candidate, evidence)
+      ios = candidate.fetch('surfaces').fetch('ios')
       raise 'Signed archive evidence does not match the scoped manifest and native preflight' unless
-        evidence.values_at('manifestHash', 'source', 'version', 'build', 'bundle', 'toolchain', 'sdk', 'device', 'signedArchiveVerified') ==
-          [IOSOnlyStable.manifest_hash(candidate), candidate['source'], ios['version'], ios['build'], 'com.pasta.ios',
+        evidence.values_at('tag', 'manifestHash', 'source', 'version', 'build', 'bundle', 'toolchain', 'sdk', 'device', 'signedArchiveVerified') ==
+          [candidate['tag'], IOSOnlyStable.manifest_hash(candidate), candidate['source'], ios['version'], ios['build'], 'com.pasta.ios',
            'Xcode 27.2', '27.2', 'iPhone Duo', true] &&
-        ios['toolchain'] == 'Xcode 27.2' && beta['toolchain'] == 'Xcode 27.2' &&
+        ios['toolchain'] == 'Xcode 27.2' && /\A[0-9a-f]{40}\z/.match?(evidence['signedAppCDHash']) &&
         /\A27\.(?:[1-9]\d*)(?:\.\d+)?\z/.match?(evidence['runtime'])
-      @github.verify_signed_archive_run(evidence)
+    end
+
+    def verify_store_build(candidate, alpha, apple_id: nil, upload_window: nil)
+      ios = candidate.fetch('surfaces').fetch('ios')
       delivery = apple_delivery(candidate)
       build = delivery.build
       raise 'Apple build does not match the separate signed App Store archive' unless
         IOSOnlyStable.build_valid?(build, ios['build'], 'APP_STORE_ELIGIBLE') &&
-        build['id'] == evidence['appleBuildID'] && build['id'] != physical['appleBuildID'] &&
+        (!apple_id || build['id'] == apple_id) && build['id'] != candidate.dig('physicalReview', 'appleBuildID') &&
         no_beta_assignments?(build['id'], alpha)
+      if upload_window
+        by_id = @client.get("/v1/builds/#{build['id']}").fetch('data')
+        uploaded = by_id&.dig('attributes', 'uploadedDate')
+        raise 'Apple build ID or original upload window differs' unless
+          by_id && by_id['id'] == build['id'] && IOSOnlyStable.build_valid?(by_id, ios['build'], 'APP_STORE_ELIGIBLE') &&
+          uploaded && uploaded == build.dig('attributes', 'uploadedDate') && upload_window.cover?(Time.iso8601(uploaded))
+      end
       [delivery, build]
+    end
+
+    def record_upload_intent(candidate, intent, run, attempt)
+      verify_intent(candidate, intent)
+      raise 'Archive was not produced by this release attempt' unless intent.values_at('run', 'attempt') == [Integer(run), Integer(attempt)]
+      @github.write_asset(candidate.fetch('tag'), UPLOAD_INTENT, intent)
+      puts IOSOnlyStable.upload_marker(intent)
+    end
+
+    def archive_receipt(candidate, expected_apple_id: nil, current_attempt: nil)
+      tag = candidate.fetch('tag')
+      alpha = verify_upload_candidate(candidate)
+      intent = @github.asset(tag, UPLOAD_INTENT)
+      verify_intent(candidate, intent)
+      if current_attempt
+        raise 'Archive intent belongs to a different upload attempt' unless intent.values_at('run', 'attempt') == current_attempt
+      else
+        raise 'Recovery requires an exact Apple build UUID' unless UUID.match?(expected_apple_id)
+        window = @github.verify_signed_archive_run(intent)
+      end
+      _, build = verify_store_build(candidate, alpha, apple_id: expected_apple_id, upload_window: window)
+      receipt = intent.merge('appleBuildID' => build.fetch('id'))
+      prior = @github.asset(tag, EVIDENCE, optional: true)
+      raise 'Existing evidence differs from the original archive and Apple build' if prior && prior != receipt
+      @github.write_asset(tag, EVIDENCE, receipt) unless prior
+      puts "Verified iOS-only Stable archive receipt #{receipt.fetch('manifestHash')}"
+    end
+
+    def exact_evidence(candidate)
+      alpha = verify_upload_candidate(candidate)
+      tag = candidate.fetch('tag')
+      intent = @github.asset(tag, UPLOAD_INTENT)
+      evidence = @github.asset(tag, EVIDENCE)
+      verify_intent(candidate, intent)
+      apple_id = evidence['appleBuildID']
+      raise 'Archive receipt differs from the signed upload intent' unless UUID.match?(apple_id) && evidence == intent.merge('appleBuildID' => apple_id)
+      window = @github.verify_signed_archive_run(intent)
+      verify_store_build(candidate, alpha, apple_id: apple_id, upload_window: window)
     end
 
     def no_beta_assignments?(id, alpha)
@@ -327,9 +425,9 @@ module IOSOnlyStable
     end
 
     def approval_matches?(candidate, approval)
-      approval && approval.values_at('actor', 'manifestHash', 'publicationScope') ==
-        [@github.owner, IOSOnlyStable.manifest_hash(candidate), SCOPE] &&
-        @github.owner_dispatch?(approval['run'], 'submit-ios-stable')
+      approval && approval.values_at('actor', 'tag', 'manifestHash', 'publicationScope') ==
+        [@github.owner, candidate['tag'], IOSOnlyStable.manifest_hash(candidate), SCOPE] &&
+        @github.approval_verified?(candidate['tag'], approval['manifestHash'], approval['run'])
     end
 
     def newest_approved
@@ -346,8 +444,10 @@ module IOSOnlyStable
       review_slot(candidate, build)
       prior = @github.draft_approval(candidate['tag'])
       return if approval_matches?(candidate, prior)
-      raise 'A different approval is already recorded' if prior
-      @github.write_asset(candidate['tag'], APPROVAL, {actor: actor, manifestHash: hash, publicationScope: SCOPE, run: run})
+      approval = {'actor'=>actor, 'tag'=>candidate['tag'], 'manifestHash'=>hash, 'publicationScope'=>SCOPE, 'run'=>run}
+      raise 'A different approval is already recorded' if prior && prior != approval
+      @github.write_asset(candidate['tag'], APPROVAL, approval) unless prior
+      puts IOSOnlyStable.approval_marker(candidate['tag'], hash)
     end
 
     def prepare(candidate, output)
@@ -387,30 +487,29 @@ if $PROGRAM_NAME == __FILE__
   when 'upload-preflight'
     candidate = JSON.parse(File.read(arguments.fetch(0)))
     raise 'Upload is not the frozen iOS-only candidate' unless github.manifest(candidate.fetch('tag')) == candidate
-    route.verify_physical_evidence(candidate)
-  when 'archive-receipt'
+    raise 'An original upload intent already exists; use the receipt-only workflow' if
+      github.asset(candidate.fetch('tag'), IOSOnlyStable::UPLOAD_INTENT, optional: true)
+    route.verify_upload_candidate(candidate)
+    raise 'The scoped build already exists at Apple; use the receipt-only workflow' if route.apple_delivery(candidate).build
+  when 'upload-intent'
     path, evidence_path = arguments
     candidate = JSON.parse(File.read(path))
-    tag = candidate.fetch('tag')
-    raise 'Archive is not the frozen iOS-only candidate' unless IOSOnlyStable.scoped?(candidate) && github.manifest(tag) == candidate
-    evidence = JSON.parse(File.read(evidence_path))
-    ios = candidate.fetch('surfaces').fetch('ios')
-    delivery = AppleRelease::Delivery.new(client: client, manifest: candidate, surface: 'ios', repo: github.repo)
-    build = delivery.build
-    alpha = github.manifest(candidate.fetch('selectedAlpha'))
-    raise 'Apple has no separate App Store-eligible build without beta assignments' unless
-      IOSOnlyStable.build_valid?(build, ios['build'], 'APP_STORE_ELIGIBLE') &&
-      route.no_beta_assignments?(build['id'], alpha)
-    github.write_asset(tag, IOSOnlyStable::EVIDENCE, evidence.merge('appleBuildID' => build['id']))
-    puts "Verified iOS-only Stable archive receipt #{evidence.fetch('manifestHash')}"
-  when 'prepare-review'
+    raise 'Archive is not the frozen iOS-only candidate' unless IOSOnlyStable.scoped?(candidate) && github.manifest(candidate.fetch('tag')) == candidate
+    route.record_upload_intent(candidate, JSON.parse(File.read(evidence_path)), ENV.fetch('GITHUB_RUN_ID'), ENV.fetch('GITHUB_RUN_ATTEMPT'))
+  when 'archive-receipt'
+    candidate = JSON.parse(File.read(arguments.fetch(0)))
+    raise 'Archive is not the frozen iOS-only candidate' unless github.manifest(candidate.fetch('tag')) == candidate
+    route.archive_receipt(candidate, current_attempt: %w[GITHUB_RUN_ID GITHUB_RUN_ATTEMPT].map { |name| Integer(ENV.fetch(name)) })
+  when 'recover-upload-receipt'
+    tag, apple_id = arguments
+    raise 'Receipt recovery requires the owner’s dispatch' unless ENV.fetch('GITHUB_ACTOR') == github.owner &&
+      github.owner_dispatch?(ENV.fetch('GITHUB_RUN_ID'), 'recover-ios-stable-upload')
+    route.archive_receipt(github.manifest(tag), expected_apple_id: apple_id)
+  when 'approve'
     tag, hash = arguments
-    if tag && !tag.empty?
-      candidate = github.manifest(tag)
-      route.approve(candidate, ENV.fetch('GITHUB_ACTOR'), hash, ENV.fetch('GITHUB_RUN_ID'))
-    else
-      candidate = route.newest_approved
-    end
+    route.approve(github.manifest(tag), ENV.fetch('GITHUB_ACTOR'), hash, ENV.fetch('GITHUB_RUN_ID'))
+  when 'prepare-review'
+    candidate = route.newest_approved
     route.prepare(candidate, ENV.fetch('GITHUB_OUTPUT')) if candidate
   when 'submit-or-verify'
     route.submit_or_verify(github.manifest(arguments.fetch(0)))

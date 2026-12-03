@@ -1,4 +1,4 @@
-name: Submit or reconcile iOS-only Stable
+name: Approve or reconcile iOS-only Stable
 permissions:
   contents: write
   actions: read
@@ -43,12 +43,16 @@ jobs:
           umask 077
           printf '%s' "$KEY_DATA" | base64 --decode > "$RUNNER_TEMP/ios-stable-key.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/ios-stable-key.p8" >> "$GITHUB_ENV"
-      - id: select
-        name: Check physical review, immutable approval, signed archive and exact Apple identity
+      - name: Record exact owner approval
+        if: github.event_name == 'workflow_dispatch'
         env:
           TAG: ${{ inputs.candidate }}
           APPROVED_HASH: ${{ inputs.approved_manifest_sha256 }}
-        run: ruby scripts/ios-only-stable.rb prepare-review "$TAG" "$APPROVED_HASH"
+        run: ruby scripts/ios-only-stable.rb approve "$TAG" "$APPROVED_HASH"
+      - id: select
+        name: Check physical review, immutable approval, signed archive and exact Apple identity
+        if: github.event_name == 'schedule'
+        run: ruby scripts/ios-only-stable.rb prepare-review
       - name: Check the exact Apple review slot before editing
         id: review
         if: steps.select.outputs.tag != ''

@@ -47,17 +47,28 @@ Preparation freezes the reviewed source and dependencies, App Store version,
 release notes and physical review into a draft iOS-only manifest. It allocates a
 distinct number from the shared ledger. The iOS worker runs the native Duo suite
 again with Xcode 27.2, verifies the signed device archive and Production
-entitlements, and uses the App Store-eligible export. If the build number already
-exists in Apple, preserve the original upload and reconcile its receipt before
-starting another attempt. The worker records signed archive evidence and the
-exact Apple build ID once Apple validates the upload.
+entitlements, and uses the App Store-eligible export. Before contacting Apple's
+uploader it records a write-once draft asset with the manifest digest, signed
+app code directory hash and original Actions attempt. Subsequent preparation
+attempts cannot upload under the same intent.
 
-Run **Submit or reconcile iOS-only Stable** with the draft candidate and its exact
-manifest SHA-256 after reviewing its evidence and notes. Its owner approval is
-specific to this scope. The same workflow reconciles approved candidates on a
-schedule and shares the iOS review queue with existing Stable entry points. It
-leaves an occupied or rejected review slot for a human and verifies Apple’s
-attached build ID after submission. App Store release stays set to
+If the upload was interrupted before GitHub recorded the final receipt, wait
+for Apple to show the build as valid. Dispatch **Recover iOS-only Stable upload
+receipt** with the frozen candidate tag and the exact Apple build UUID. It
+checks the original native preflight and signing evidence in that attempt's
+GitHub records, that export started, and that Apple reports the same build for
+the frozen app/version/build within the original upload window. The workflow
+can only record or confirm the receipt on the GitHub draft. If Apple has yet to
+show the build, retry receipt recovery once processing finishes.
+
+Run **Approve or reconcile iOS-only Stable** with the draft candidate and its exact
+manifest SHA-256 after reviewing its evidence and notes. This dispatch records
+approval. The next scheduled run requires a successful owner dispatch and a
+matching candidate tag and manifest digest in its approval step log. If a
+dispatch was interrupted after it persisted the approval pointer, rerun that
+original dispatch as the owner. The schedule shares the iOS review queue with
+existing Stable entry points. It leaves an occupied or rejected review slot for
+a human and verifies Apple’s attached build ID after submission. App Store release stays set to
 `AFTER_APPROVAL`. The iOS publication baseline advances only after Apple reports
 public availability for that exact build.
 

@@ -8,6 +8,8 @@ class IOSOnlyStableTest < Minitest::Test
   STORE_ID = '22222222-3333-4444-5555-666666666666'
   OWNER = 'fixture-owner'
   STORE_VERSION = '1.10.1'
+  UPLOAD_TIME = '2026-12-03T19:28:01Z'
+  UPLOAD_WINDOW = Time.iso8601('2026-12-03T19:28:00Z')..Time.iso8601('2026-12-03T19:30:00Z')
 
   class GitHubFixture
     attr_reader :repo, :owner, :alpha, :candidate, :assets, :events, :allocations
@@ -26,10 +28,12 @@ class IOSOnlyStableTest < Minitest::Test
                                        'alphaDeliveryRun'=>42, 'alphaDeliveryAttempt'=>1, 'ciRun'=>'56'},
                     'surfaces'=>{'ios'=>store}}
       @allocations = [@alpha, @candidate]
-      @assets = {IOSOnlyStable::EVIDENCE=>{'manifestHash'=>IOSOnlyStable.manifest_hash(@candidate), 'source'=>SOURCE,
+      intent = {'tag'=>@candidate['tag'], 'manifestHash'=>IOSOnlyStable.manifest_hash(@candidate), 'source'=>SOURCE,
                  'version'=>STORE_VERSION, 'build'=>'1061', 'bundle'=>'com.pasta.ios', 'toolchain'=>'Xcode 27.2',
                  'sdk'=>'27.2', 'device'=>'iPhone Duo', 'runtime'=>'27.2', 'signedArchiveVerified'=>true,
-                 'appleBuildID'=>STORE_ID, 'run'=>88, 'attempt'=>1}}
+                 'signedAppCDHash'=>'e'*40, 'run'=>88, 'attempt'=>1}
+      @assets = {IOSOnlyStable::UPLOAD_INTENT=>intent, IOSOnlyStable::EVIDENCE=>intent.merge('appleBuildID'=>STORE_ID)}
+      @trusted_intent = intent.dup
       @events=[]
     end
     def manifest(tag); @allocations.find { |row| row['tag'] == tag } || raise('unexpected tag'); end
@@ -37,35 +41,46 @@ class IOSOnlyStableTest < Minitest::Test
     def owner_dispatch?(run, workflow)
       [[ '56', 'prepare-ios-stable' ], [ '55', 'submit-ios-stable' ]].include?([run, workflow])
     end
+    attr_accessor :successful_approval
+    def approval_verified?(tag, hash, run)
+      @successful_approval == [tag, hash, run]
+    end
     def verify_ci(candidate); raise 'foreign source' unless candidate['source'] == SOURCE; end
     def verify_alpha_delivery(alpha, run, attempt, build_id)
       raise 'not the original Alpha' unless [alpha['tag'], run, attempt, build_id] == ['internal-ios-build-59', 42, 1, BETA_ID]
     end
     def verify_signed_archive_run(evidence)
-      raise 'untrusted signed archive' unless evidence.values_at('run','attempt') == [88, 1]
+      raise 'untrusted signed archive' unless evidence == @trusted_intent
+      UPLOAD_WINDOW
     end
-    def asset(tag, name); raise 'unexpected asset location' unless tag == @candidate['tag']; @assets.fetch(name); end
+    def asset(tag, name, optional: false)
+      raise 'unexpected asset location' unless tag == @candidate['tag']
+      optional ? @assets[name] : @assets.fetch(name)
+    end
     def draft_approval(tag); raise 'unexpected approval location' unless tag == @candidate['tag']; @assets[IOSOnlyStable::APPROVAL]; end
     def write_asset(tag, name, data)
-      raise 'unexpected GitHub mutation' unless tag == @candidate['tag'] && name == IOSOnlyStable::APPROVAL
-      raise 'duplicate approval' if @assets.key?(name)
-      @events << [:approve, tag]
+      raise 'unexpected GitHub mutation' unless tag == @candidate['tag']
+      raise 'duplicate asset' if @assets.key?(name)
+      event = {IOSOnlyStable::APPROVAL=>:approve, IOSOnlyStable::EVIDENCE=>:receipt, IOSOnlyStable::UPLOAD_INTENT=>:upload_intent}.fetch(name)
+      @events << [event, tag]
       @assets[name] = JSON.parse(JSON.generate(data))
     end
   end
 
   class AppleFixture
     attr_reader :requests, :writes, :version, :store, :beta
-    attr_accessor :attached_id, :post_readback_id, :store_group
+    attr_accessor :attached_id, :post_readback_id, :store_group, :direct_store
     def initialize
       @requests, @writes, @items = [], [], []
       @published = {'id'=>'public', 'attributes'=>{'platform'=>'IOS','versionString'=>'1.10','appStoreState'=>'READY_FOR_SALE'}}
       @version = {'id'=>'version','attributes'=>{'platform'=>'IOS','versionString'=>STORE_VERSION,'appStoreState'=>'PREPARE_FOR_SUBMISSION'}}
       @beta = build(BETA_ID, '1060', 'INTERNAL_ONLY')
       @store = build(STORE_ID, '1061', 'APP_STORE_ELIGIBLE')
+      @direct_store = @store
     end
     def build(id, number, audience)
-      {'id'=>id, 'attributes'=>{'version'=>number,'processingState'=>'VALID','buildAudienceType'=>audience,'expired'=>false}}
+      {'id'=>id, 'attributes'=>{'version'=>number,'processingState'=>'VALID','buildAudienceType'=>audience,'expired'=>false,
+                               'uploadedDate'=>UPLOAD_TIME}}
     end
     def get(path)
       @requests << [:get,path]
@@ -75,6 +90,7 @@ class IOSOnlyStableTest < Minitest::Test
                observed = @version.dig('attributes', 'appStoreState') == 'WAITING_FOR_REVIEW' && @post_readback_id || @attached_id
                {'id'=>observed,'attributes'=>{'version'=>'1061'}} if observed
              when "/v1/builds/#{BETA_ID}/buildBetaDetail" then {'attributes'=>{'internalBuildState'=>'IN_BETA_TESTING'}}
+             when "/v1/builds/#{STORE_ID}" then @direct_store
              when '/v1/reviewSubmissions/review' then @review
              else raise "Unexpected GET #{path}"
              end
@@ -160,7 +176,9 @@ class IOSOnlyStableTest < Minitest::Test
   end
 
   def approve
-    @route.approve(@candidate, OWNER, IOSOnlyStable.manifest_hash(@candidate), '55')
+    hash = IOSOnlyStable.manifest_hash(@candidate)
+    capture_io { @route.approve(@candidate, OWNER, hash, '55') }
+    @github.successful_approval = [@candidate['tag'], hash, '55']
   end
 
   def test_manual_and_scheduled_jobs_racing_under_shared_lock_submit_once
@@ -169,20 +187,21 @@ class IOSOnlyStableTest < Minitest::Test
     approve
     lock = Mutex.new
     barrier = Queue.new
-    tasks = [:manual, :schedule].map do |entry|
+    tasks = [:manual, :schedule, :schedule].map do |entry|
       Thread.new do
         barrier.pop
         lock.synchronize do
           if entry == :manual
             approve
+            next
           end
-          chosen = entry == :manual ? @candidate : @route.newest_approved
+          chosen = @route.newest_approved
           raise 'Approved candidate disappeared' unless chosen
           @route.submit_or_verify(chosen)
         end
       end
     end
-    2.times { barrier << true }
+    tasks.size.times { barrier << true }
     tasks.each(&:value)
     assert_equal STORE_ID, @apple.attached_id
     assert_equal 1, @apple.writes.count { |verb,path,_| verb == :patch && path == '/v1/reviewSubmissions/review' }
@@ -249,6 +268,55 @@ class IOSOnlyStableTest < Minitest::Test
     assert_raises(RuntimeError) { approve }
     assert_empty @apple.writes
   end
+
+  def test_scheduled_review_rejects_an_unfinished_or_replayed_approval
+    hash = IOSOnlyStable.manifest_hash(@candidate)
+    capture_io { @route.approve(@candidate, OWNER, hash, '55') }
+    assert_nil @route.newest_approved
+    assert_raises(RuntimeError) { @route.submit_or_verify(@candidate) }
+    @github.successful_approval = ['stable-candidate-5', hash, '55']
+    assert_nil @route.newest_approved
+    @github.successful_approval = [@candidate['tag'], 'd'*64, '55']
+    assert_nil @route.newest_approved
+    assert_empty @apple.writes
+  end
+
+  def test_interrupted_upload_recovers_exact_receipt_without_upload_or_approval
+    @github.assets.delete(IOSOnlyStable::EVIDENCE)
+    2.times { capture_io { @route.archive_receipt(@candidate, expected_apple_id: STORE_ID) } }
+    assert_equal STORE_ID, @github.assets.fetch(IOSOnlyStable::EVIDENCE)['appleBuildID']
+    assert_equal [[:receipt, @candidate['tag']]], @github.events
+    assert_includes @apple.requests, [:get, "/v1/builds/#{STORE_ID}"]
+    assert_nil @route.newest_approved
+    assert_empty @apple.writes
+  end
+
+  def test_upload_intent_is_bound_to_the_original_attempt_and_is_write_once
+    tag = @candidate['tag']
+    intent = @github.assets.delete(IOSOnlyStable::UPLOAD_INTENT)
+    assert_raises(RuntimeError) { @route.record_upload_intent(@candidate, intent, '88', '2') }
+    output, = capture_io { @route.record_upload_intent(@candidate, intent, '88', '1') }
+    assert_equal "#{IOSOnlyStable.upload_marker(intent)}\n", output
+    assert_raises(RuntimeError) { @route.record_upload_intent(@candidate, intent, '88', '1') }
+    assert_equal [[:upload_intent, tag]], @github.events
+    assert_empty @apple.writes
+  end
+
+  def test_recovery_rejects_wrong_uuid_untrusted_archive_or_outside_upload_window
+    @github.assets.delete(IOSOnlyStable::EVIDENCE)
+    assert_raises(RuntimeError) { @route.archive_receipt(@candidate, expected_apple_id: BETA_ID) }
+    intent = @github.assets.fetch(IOSOnlyStable::UPLOAD_INTENT)
+    intent['signedAppCDHash'] = '1'*40
+    assert_raises(RuntimeError) { @route.archive_receipt(@candidate, expected_apple_id: STORE_ID) }
+    intent['signedAppCDHash'] = 'e'*40
+    @apple.direct_store = @apple.beta
+    assert_raises(RuntimeError) { @route.archive_receipt(@candidate, expected_apple_id: STORE_ID) }
+    @apple.direct_store = @apple.store
+    @apple.store['attributes']['uploadedDate'] = '2026-12-03T19:27:00Z'
+    assert_raises(RuntimeError) { @route.archive_receipt(@candidate, expected_apple_id: STORE_ID) }
+    assert_empty @github.events
+    assert_empty @apple.writes
+  end
 end
 
 class IOSOnlyStableWorkflowTest < Minitest::Test
@@ -264,13 +332,18 @@ class IOSOnlyStableWorkflowTest < Minitest::Test
     legacy_reconcile = workflow('reconcile-apple-releases.yml').fetch('jobs').fetch('observe')
     scoped = workflow('submit-ios-stable.yml')
     scoped_job = scoped.fetch('jobs').fetch('app-store')
+    recovery = workflow('recover-ios-stable-upload.yml')
+    recovery_job = recovery.fetch('jobs').fetch('recover')
     assert_includes((scoped['on'] || scoped[true]).keys, 'schedule')
-    [coupled, legacy_reconcile, scoped_job].each do |job|
+    [coupled, legacy_reconcile, scoped_job, recovery_job].each do |job|
       assert_equal({'group'=>name,'queue'=>'max','cancel-in-progress'=>false}, job.fetch('concurrency'))
     end
     assert_equal 'publish', coupled['needs']
     refute scoped_job.key?('needs')
     steps = scoped_job.fetch('steps')
+    approval = steps.find { |step| step['name'] == IOSOnlyStable::APPROVAL_STEP }
+    assert_equal "github.event_name == 'workflow_dispatch'", approval['if']
+    assert_equal "github.event_name == 'schedule'", steps.find { |step| step['id'] == 'select' }['if']
     sequence = steps.map { |step| step.dig('with','require') || step['run']&.split&.last }.compact
     assert_operator sequence.index('preflight'), :<, sequence.index('"$TAG"')
     assert_operator sequence.index('"$TAG"'), :<, sequence.index('submitted')
@@ -283,6 +356,95 @@ class IOSOnlyStableWorkflowTest < Minitest::Test
     assert_equal 'prepare', ios['needs']
     assert_equal true, ios.dig('with','ios_only_stable')
     assert_equal './.github/workflows/release-ios.yml', ios['uses']
+    assert_equal ['workflow_dispatch'], (recovery['on'] || recovery[true]).keys
+    assert_match(/recover-upload-receipt/, JSON.generate(recovery))
+    refute_match(/xcodebuild|release-ios\.yml|submit-or-verify|wrangler|homebrew|appcast|publish-alpha/, JSON.generate(recovery))
+    archive_steps = workflow('release-ios.yml').fetch('jobs').fetch('testflight').fetch('steps')
+    names = archive_steps.map { |step| step['name'] }
+    assert_operator names.index('Verify signed iOS-only Stable archive'), :<, names.index(IOSOnlyStable::UPLOAD_INTENT_STEP)
+    assert_operator names.index(IOSOnlyStable::UPLOAD_INTENT_STEP), :<, names.index(IOSOnlyStable::UPLOAD_STEP)
+  end
+
+  class ActionsFixture < IOSOnlyStable::GitHub
+    attr_reader :responses, :logs
+
+    def initialize
+      super(repo: "#{IOSOnlyStableTest::OWNER}/pasta")
+      @responses, @logs = {}, {}
+    end
+
+    def api(path)
+      responses.fetch(path)
+    end
+
+    def job_log_payload(job)
+      logs.fetch(job.fetch('id'))
+    end
+
+    def owner_workflow(name)
+      {'path'=>".github/workflows/#{name}.yml", 'event'=>'workflow_dispatch', 'head_branch'=>'main',
+       'status'=>'completed', 'conclusion'=>'success', 'run_attempt'=>2, 'head_repository'=>{'full_name'=>repo},
+       'actor'=>{'login'=>owner}, 'triggering_actor'=>{'login'=>owner}}
+    end
+
+    def job(id, name, steps)
+      {'id'=>id, 'name'=>name, 'conclusion'=>'success', 'status'=>'completed', 'steps'=>steps.map do |step|
+        {'name'=>step, 'conclusion'=>'success'}
+      end}
+    end
+  end
+
+  def test_owner_approval_requires_the_successful_exact_manual_attempt_and_log
+    github = ActionsFixture.new
+    tag, hash = 'stable-candidate-4', 'd'*64
+    run = github.responses['actions/runs/55'] = github.owner_workflow('submit-ios-stable')
+    job = github.job(5, 'app-store', [IOSOnlyStable::APPROVAL_STEP])
+    github.responses['actions/runs/55/attempts/2/jobs?per_page=100'] = {'jobs'=>[job]}
+    github.logs[5] = IOSOnlyStable.approval_marker(tag, hash)
+    assert github.approval_verified?(tag, hash, 55)
+    refute github.approval_verified?('stable-candidate-5', hash, 55)
+    refute github.approval_verified?(tag, 'f'*64, 55)
+    {
+      'status'=>'in_progress', 'conclusion'=>'failure', 'head_branch'=>'other',
+      'event'=>'schedule', 'path'=>'.github/workflows/other.yml',
+      'actor'=>{'login'=>'other'}, 'triggering_actor'=>{'login'=>'other'},
+      'head_repository'=>{'full_name'=>'other/pasta'}
+    }.each do |key, wrong|
+      original = run[key]
+      run[key] = wrong
+      refute github.approval_verified?(tag, hash, 55), key
+      run[key] = original
+    end
+    job['steps'][0]['conclusion'] = 'skipped'
+    refute github.approval_verified?(tag, hash, 55)
+    job['steps'][0]['conclusion'] = 'success'
+    job['conclusion'] = 'failure'
+    refute github.approval_verified?(tag, hash, 55)
+  end
+
+  def test_recovery_uses_original_attempt_even_when_it_failed_after_upload_started
+    github = ActionsFixture.new
+    intent = IOSOnlyStableTest::GitHubFixture.new.assets.fetch(IOSOnlyStable::UPLOAD_INTENT).merge('attempt'=>2)
+    run = github.owner_workflow('prepare-ios-stable').merge('conclusion'=>'failure')
+    github.responses['actions/runs/88/attempts/2'] = run
+    preflight = github.job(6, 'ios / Preflight — iOS E2E (XCUITest)',
+                           ['Select Xcode 27.2 for Internal Alpha', 'Run XCUITests', 'Verify and record native Duo preflight identity'])
+    archive = github.job(7, 'ios / Archive, Export & Upload to TestFlight',
+                         ['Verify signed iOS-only Stable archive', 'Require every surface gate before TestFlight upload',
+                          'Recheck exclusive physical Alpha before uploading a scoped Store archive',
+                          IOSOnlyStable::UPLOAD_INTENT_STEP, IOSOnlyStable::UPLOAD_STEP])
+    archive.merge!('completed_at'=>'2026-12-03T19:30:00Z', 'conclusion'=>'failure')
+    upload = archive.fetch('steps').last
+    upload.merge!('started_at'=>'2026-12-03T19:28:00Z', 'conclusion'=>'failure')
+    github.responses['actions/runs/88/attempts/2/jobs?per_page=100'] = {'jobs'=>[preflight, archive]}
+    github.logs[7] = "ordinary unrelated logs\n#{IOSOnlyStable.upload_marker(intent)}"
+    assert_equal IOSOnlyStableTest::UPLOAD_WINDOW, github.verify_signed_archive_run(intent)
+    assert_raises(RuntimeError) { github.verify_signed_archive_run(intent.merge('signedAppCDHash'=>'f'*40)) }
+    upload['conclusion'] = 'skipped'
+    assert_raises(RuntimeError) { github.verify_signed_archive_run(intent) }
+    upload['conclusion'] = 'success'
+    run['status'] = 'in_progress'
+    assert_raises(RuntimeError) { github.verify_signed_archive_run(intent) }
   end
 
   class ReceiptFixture < IOSOnlyStable::GitHub

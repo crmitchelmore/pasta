@@ -1,6 +1,12 @@
 import importlib.util
+import hashlib
+import json
 from pathlib import Path
+import plistlib
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "ios_stable_archive", Path(__file__).resolve().parents[1] / "ios-stable-archive.py"
@@ -26,3 +32,34 @@ class IOSStableArchiveTest(unittest.TestCase):
         ):
             with self.subTest(candidate=invalid), self.assertRaises(ValueError):
                 archive.verify_candidate(*invalid)
+
+    def test_signed_upload_intent_records_the_original_app_and_attempt(self):
+        candidate = {"tag": "stable-candidate-4", "publicationScope": "ios-only",
+                     "train": "stable", "source": "a" * 40,
+                     "surfaces": {"ios": {"toolchain": "Xcode 27.2", "version": "1.10.1", "build": "1061"}}}
+        options = {"method": "app-store-connect", "destination": "upload",
+                   "testFlightInternalTestingOnly": False, "manageAppVersionAndBuildNumber": False,
+                   "teamID": "TESTTEAM10", "provisioningProfiles": {"com.pasta.ios": "profile"}}
+        environment = {"APPLE_TEAM_ID": "TESTTEAM10", "DUO_RUNTIME": "27.2", "DUO_SDK": "27.2",
+                       "GITHUB_RUN_ID": "88", "GITHUB_RUN_ATTEMPT": "2"}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            signed = root / "PastaIOS.xcarchive"
+            manifest = root / "manifest.json"
+            export = root / "ExportOptions.plist"
+            receipt = root / "intent.json"
+            manifest.write_text(json.dumps(candidate) + "\n")
+            export.write_bytes(plistlib.dumps(options))
+            with (patch.dict(archive.os.environ, environment),
+                  patch.object(archive.internal_archive, "verify_archive", return_value=("27.2", {"UUID": "profile"}, b"")),
+                  patch.object(archive.internal_archive, "capture") as capture):
+                capture.return_value = SimpleNamespace(stderr=b"unrelated\nCDHash=" + b"e" * 40 + b"\n")
+                archive.main(signed, manifest, export, receipt)
+                intent = json.loads(receipt.read_text())
+                self.assertEqual((intent["tag"], intent["manifestHash"], intent["signedAppCDHash"],
+                                  intent["run"], intent["attempt"]),
+                                 (candidate["tag"], hashlib.sha256(manifest.read_bytes()).hexdigest(), "e" * 40, 88, 2))
+                self.assertNotIn("appleBuildID", intent)
+                capture.return_value = SimpleNamespace(stderr=b"no code directory hash")
+                with self.assertRaisesRegex(ValueError, "code directory hash"):
+                    archive.main(signed, manifest, export, receipt)

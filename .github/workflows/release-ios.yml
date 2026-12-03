@@ -236,7 +236,7 @@ jobs:
       run: |
         set -euo pipefail
         test "$EXISTING_UPLOAD" = false || {
-          echo '::error::This scoped build already exists. Reconcile the original archive receipt before preparing a new allocation.'
+          echo '::error::This scoped build already exists. Use Recover iOS-only Stable upload receipt.'
           exit 1
         }
     - name: Import distribution certificate and provisioning profile
@@ -414,6 +414,14 @@ jobs:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       run: ruby .release-control/scripts/ios-only-stable.rb upload-preflight "$RUNNER_TEMP/release-manifest.json"
+    - name: Record signed iOS-only upload intent
+      if: inputs.ios_only_stable == true
+      env:
+        APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      run: |
+        ruby .release-control/scripts/ios-only-stable.rb upload-intent "$RUNNER_TEMP/release-manifest.json" \
+          "$RUNNER_TEMP/ios-archive-evidence.json"
     - name: Export IPA and upload to App Store Connect
       env:
         UPLOAD: ${{ steps.upload.outputs.enabled }}
@@ -504,8 +512,7 @@ jobs:
         APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       run: |
-        ruby .release-control/scripts/ios-only-stable.rb archive-receipt "$RUNNER_TEMP/release-manifest.json" \
-          "$RUNNER_TEMP/ios-archive-evidence.json"
+        ruby .release-control/scripts/ios-only-stable.rb archive-receipt "$RUNNER_TEMP/release-manifest.json"
     - name: Verify TestFlight group delivery
       if: inputs.internal_only != true && inputs.ios_only_stable != true
       env:
