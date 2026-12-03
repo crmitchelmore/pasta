@@ -145,6 +145,10 @@ jobs:
   # reconciler submits the approved candidate later.
   submit-apple:
     needs: publish
+    concurrency:
+      group: pasta-ios-app-store-review
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     continue-on-error: true
     steps:

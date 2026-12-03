@@ -3,6 +3,7 @@ import { deterministicNotes, markdownToHTML } from './release-notes-lib.mjs';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export const surfaces = ['mac-direct', 'ios'];
+export const iosOnlyStableScope = 'ios-only';
 export const internalIOSDistribution = 'internal-testflight-only';
 export function releaseTagPrefix(train, distribution) {
     if (distribution === internalIOSDistribution && train === 'alpha') return 'internal-ios-build';
@@ -17,7 +18,12 @@ export function validateManifest(manifest) {
     if (!/^\d+$/.test(manifest.build)) throw Error('Invalid upload build');
     if (!Number.isSafeInteger(manifest.ordinal) || manifest.ordinal < 1 || !manifest.tag.endsWith(`-${manifest.ordinal}`)) throw Error('Invalid allocation ordinal');
     if (!/^[a-f0-9]{64}$/.test(manifest.dependenciesHash)) throw Error('Missing frozen dependency hash');
-    for (const surface of surfaces) {
+    const scoped = manifest.publicationScope === iosOnlyStableScope;
+    if (manifest.publicationScope !== undefined && (!scoped || manifest.train !== 'stable' || manifest.distribution !== undefined))
+        throw Error('Invalid Stable publication scope');
+    if (scoped && (Object.keys(manifest.surfaces).join(',') !== 'ios' || manifest.build !== manifest.surfaces.ios.build))
+        throw Error('iOS-only Stable requires exactly one iOS build');
+    for (const surface of scoped ? ['ios'] : surfaces) {
         const item = manifest.surfaces[surface];
         if (!/^\d+(?:\.\d+){0,2}$/.test(item.build)) throw Error("Missing per-surface build number");
         if (surface === 'mac-direct' && item.build !== manifest.build) throw Error('Direct build does not match allocation');
@@ -90,7 +96,7 @@ export function nextAllocation(manifests, train, now = Date.now()) {
     const ordinal = 1 + Math.max(0, ...own.map(m => m.ordinal));
     // Preserve the existing direct-Mac YYYYMMDDHHmm update ordering.
     const timestamp = Number(new Date(now).toISOString().replace(/\D/g, "").slice(0,12));
-    const build = String(Math.max(timestamp, ...own.map(m => Number(m.build) + 1)));
+    const build = String(Math.max(timestamp, ...own.filter(m => m.publicationScope !== iosOnlyStableScope).map(m => Number(m.build) + 1)));
     // Alpha and Stable iOS builds share the one App Store Connect record, so
     // CFBundleVersion comes from one increasing counter across both trains.
     const iosBuild = String(Math.max(1000 + ordinal, ...manifests.map(m => Number(String(m.surfaces?.ios?.build ?? '0').split('.')[0]) + 1)));

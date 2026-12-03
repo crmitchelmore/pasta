@@ -333,8 +333,11 @@ module AppleRelease
     # The explicit approval is persisted by Publish Stable before Apple work.
     def owner_approved?
       Dir.mktmpdir do |dir|
-        return false unless system('gh','release','download',@manifest['tag'],'--repo',@repo,'--pattern','approval.json','--dir',dir, out: File::NULL, err: File::NULL)
-        approval = JSON.parse(File.read(File.join(dir,'approval.json')))
+        scoped = @manifest['publicationScope'] == 'ios-only'
+        filename = scoped ? 'ios-only-approval.json' : 'approval.json'
+        return false unless system('gh','release','download',@manifest['tag'],'--repo',@repo,'--pattern',filename,'--dir',dir, out: File::NULL, err: File::NULL)
+        approval = JSON.parse(File.read(File.join(dir,filename)))
+        return false if scoped && approval['publicationScope'] != 'ios-only'
         expected = Digest::SHA256.hexdigest(JSON.pretty_generate(@manifest) + "\n")
         # Node and Ruby format JSON identically for this manifest (two spaces).
         approval['manifestHash'] == expected && approval['actor'] == @repo.split('/').first
@@ -365,6 +368,7 @@ module AppleRelease
     # for a human; they are never resubmitted.
     def eligible_build
       raise 'Alpha must never enter App Store review' unless @train == 'stable'
+      raise 'Scoped Stable requires the dedicated iOS review entry point' unless @manifest['publicationScope'].nil?
       return pending('awaiting owner approval') unless owner_approved?
       return pending('awaiting public direct Mac release') unless direct_release_published?
       found = build
@@ -433,11 +437,20 @@ module AppleRelease
       false
     end
 
-    def submit
+    def submit(expected_scoped_build: nil)
+      scoped = @manifest['publicationScope'] == 'ios-only'
+      if scoped != !expected_scoped_build.nil? || (scoped && (@surface != 'ios' || !block_given?))
+        raise 'Scoped Stable requires the dedicated iOS review entry point'
+      end
       raise 'Alpha must never enter App Store review' unless @train == 'stable'
       raise 'Missing owner approval or approval hash/owner mismatch' unless owner_approved?
       found = build
       raise 'Stable binary has not processed' unless found&.dig('attributes', 'processingState') == 'VALID'
+      if scoped
+        raise 'Scoped Stable build identity or audience changed' unless found['id'] == expected_scoped_build['id'] &&
+          found.dig('attributes','buildAudienceType') == 'APP_STORE_ELIGIBLE' && found.dig('attributes','expired') == false
+        return unless yield
+      end
       platform = @surface == 'ios' ? 'IOS' : 'MAC_OS'
       versions = @client.list("/v1/apps/#{@app}/appStoreVersions?limit=200").select { |v| v.dig('attributes','platform') == platform }
       version = versions.find { |v| v.dig('attributes','versionString') == @item['version'] }
@@ -455,6 +468,13 @@ module AppleRelease
         raise 'Existing submission is a different candidate' unless attached == found['id']
         puts "#{@surface}: existing submission #{version.dig('attributes','appStoreState')}"
         return
+      end
+      if scoped
+        attrs = version.fetch('attributes')
+        state = attrs['appVersionState'] || attrs['appStoreState']
+        attached = @client.get("/v1/appStoreVersions/#{id}/build").dig('data','id')
+        raise 'Scoped review slot changed before attaching the build' unless state == 'PREPARE_FOR_SUBMISSION' &&
+          (!attached || attached == found['id'])
       end
       @client.patch("/v1/appStoreVersions/#{id}", data:{type:'appStoreVersions',id:id,attributes:{releaseType:'AFTER_APPROVAL'},relationships:{build:AppleRelease.relationship('builds',found['id'])}})
       locales=@client.list("/v1/appStoreVersions/#{id}/appStoreVersionLocalizations")
