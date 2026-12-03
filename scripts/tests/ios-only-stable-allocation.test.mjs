@@ -9,13 +9,21 @@ import { digest } from '../release-train-lib.mjs';
 
 const allocator = fileURLToPath(new URL('../release-train.mjs', import.meta.url));
 
-test('scoped allocation freezes only iOS, reuses its number and cannot invoke coupled publication', t => {
+function assertScopedAllocation(t, tagOrder) {
     const dir = mkdtempSync(join(tmpdir(), 'pasta-scoped-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const git = (...args) => execFileSync('git', args, {cwd:dir, encoding:'utf8', stdio:['ignore','pipe','pipe']}).trim();
     git('init', '-q');
     git('config', 'user.name', 'Fixture');
     git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'tag.sort', tagOrder);
+    const assertTags = (...expected) => {
+        // The ledger contents are the contract. Verify Git enumerates in the
+        // selected order, then compare membership without losing duplicates.
+        const tags = git('tag', '--list').split('\n');
+        assert.equal(tags[0], tagOrder === 'refname' ? expected[0] : expected.at(-1));
+        assert.deepEqual(tags.sort(), expected);
+    };
     mkdirSync(join(dir, 'Config'));
     writeFileSync(join(dir,'Package.resolved'), 'fixture\n');
     writeFileSync(join(dir, 'Config/ReleasePipeline.json'), JSON.stringify({publishedBaselines:{ios:null}}));
@@ -68,7 +76,7 @@ else if (a[0] === 'api' && a[1].includes('/actions/workflows/ci.yml/')) {
     assert.deepEqual(candidate.physicalReview, review);
     assert.equal(candidate.surfaces.ios.build, '1061');
     assert.match(run(...prepare), /tag=stable-candidate-1/);
-    assert.deepEqual(git('tag', '--list').split('\n'), ['internal-ios-build-59','stable-candidate-1']);
+    assertTags('internal-ios-build-59', 'stable-candidate-1');
     assert.throws(() => run('publish','--tag','stable-candidate-1','--approved-hash','f'.repeat(64)), /Coupled Stable/);
     assert.throws(() => run('withdraw','--tag','stable-candidate-1'), /Coupled Stable/);
     const original = git('for-each-ref','--format=%(contents)','refs/tags/stable-candidate-1');
@@ -88,14 +96,19 @@ else if (a[0] === 'api' && a[1].includes('/actions/workflows/ci.yml/')) {
     const replacementCandidate = JSON.parse(git('for-each-ref','--format=%(contents)','refs/tags/stable-candidate-2'));
     assert.equal(replacementCandidate.surfaces.ios.build, '1062');
     assert.deepEqual(replacementCandidate.replacesUnstarted, link);
-    assert.deepEqual(git('tag', '--list').split('\n'), ['internal-ios-build-59','stable-candidate-1','stable-candidate-2']);
+    assertTags('internal-ios-build-59', 'stable-candidate-1', 'stable-candidate-2');
     const mutations = readFileSync(callLog,'utf8').trim().split('\n').map(JSON.parse)
         .filter(([command]) => command !== 'api');
     assert.ok(mutations.length > 0);
     assert.ok(mutations.every(([command,action,tag,...options]) =>
         command === 'release' && action === 'create' && ['stable-candidate-1','stable-candidate-2'].includes(tag) &&
         options.includes('--draft') && options.includes('--latest=false')));
-});
+}
+
+for (const tagOrder of ['refname', '-refname']) {
+    test(`scoped allocation freezes only iOS, reuses its number and cannot invoke coupled publication (${tagOrder})`,
+        t => assertScopedAllocation(t, tagOrder));
+}
 
 test('the native preflight runtime reads the created Duo and rejects proxy devices', () => {
     const workflow = readFileSync(new URL('../../.github/workflows/release-ios.yml', import.meta.url), 'utf8');
