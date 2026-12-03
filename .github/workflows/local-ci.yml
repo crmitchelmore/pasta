@@ -27,7 +27,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - name: Verify the persistent runner
-        uses: crmitchelmore/app-ci/actions/verify-macos-toolchain@de84525fcece8403cb4e2bc8a22e9d51f17c9f30 # v1.2.0
+        uses: crmitchelmore/app-ci/actions/verify-macos-toolchain@406d5464b4a9e32c2d845c0311a75d6bfb9b2914 # v1.2.1
         with:
           architecture: arm64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
