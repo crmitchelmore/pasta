@@ -31,6 +31,6 @@ export async function reportMonitorResult({ github, owner, repo, runId, status }
       body, assignees: [owner] });
   } else {
     await github.rest.issues.create({ owner, repo,
-      title: 'Production monitor: pasta-app.com needs attention', body, assignees: [owner] });
+      title: 'Production monitor: Pasta website or update feed needs attention', body, assignees: [owner] });
   }
 }

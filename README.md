@@ -27,11 +27,11 @@ brew install --cask pasta
 
 ### Download
 
-Download Pasta from [pasta-app.com](https://pasta-app.com/download), which picks the build for your Mac. You can also choose the [Apple Silicon](https://pasta-app.com/download/apple-silicon) or [Intel](https://pasta-app.com/download/intel) build, or get the universal DMG from [Releases](https://github.com/crmitchelmore/pasta/releases/latest).
+Download Pasta from [pasta.thinkplay.chatgpt.site](https://pasta.thinkplay.chatgpt.site/download), which picks the build for your Mac. You can also choose the [Apple Silicon](https://pasta.thinkplay.chatgpt.site/download/apple-silicon) or [Intel](https://pasta.thinkplay.chatgpt.site/download/intel) build, or get the universal DMG from [Releases](https://github.com/crmitchelmore/pasta/releases/latest).
 
 ### Alpha testing
 
-On Mac, Alpha installs alongside Stable with separate app data: use [Pasta Alpha for Mac](https://pasta-app.com/alpha/download) and choose a separate Alpha keyboard shortcut in Settings. On iOS, Alpha builds are TestFlight builds of the Pasta app and replace the App Store version on your device: join the [Pasta Public Alpha on TestFlight](https://testflight.apple.com/join/AnEywxJF). Builds become available after commissioning and Apple beta approval. Most users should stay on Stable.
+On Mac, Alpha installs alongside Stable with separate app data: use [Pasta Alpha for Mac](https://pasta.thinkplay.chatgpt.site/alpha/download) and choose a separate Alpha keyboard shortcut in Settings. On iOS, Alpha builds are TestFlight builds of the Pasta app and replace the App Store version on your device: join the [Pasta Public Alpha on TestFlight](https://testflight.apple.com/join/AnEywxJF). Builds become available after commissioning and Apple beta approval. Most users should stay on Stable.
 
 [Release channels and Stable promotion](Docs/release-trains.md).
 

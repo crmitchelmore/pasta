@@ -4,7 +4,7 @@
 # release asset are the source of truth, not anything left on the runner.
 #
 # Checks, in order (any failure exits 1 with a ::error:: line):
-#   1. https://pasta-app.com/appcast.xml parses and its top <item> has
+#   1. https://pasta.thinkplay.chatgpt.site/appcast.xml parses and its top <item> has
 #      sparkle:shortVersionString == <version> (retries for up to
 #      APPCAST_WAIT_SECONDS while the CDN catches up).
 #   2. The enclosure URL is exactly the DMG this release just published,
@@ -23,7 +23,7 @@
 #      scripts/ci-launch-smoke.sh proves it initialises and quits cleanly.
 #
 # Usage: scripts/ci-verify-release.sh <version>            e.g. 1.5.8
-#   APPCAST_URL           default https://pasta-app.com/appcast.xml
+#   APPCAST_URL           default https://pasta.thinkplay.chatgpt.site/appcast.xml
 #   EXPECTED_DMG_URL      default https://github.com/crmitchelmore/pasta/releases/download/v<version>/Pasta-<version>.dmg
 #   APPCAST_WAIT_SECONDS  default 300 (how long to wait for the live appcast to show <version>)
 #   VERIFY_TMP            scratch dir (default RUNNER_TEMP or TMPDIR)
@@ -38,7 +38,7 @@ fi
 VERSION="${VERSION#v}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APPCAST_URL="${APPCAST_URL:-https://pasta-app.com/appcast.xml}"
+APPCAST_URL="${APPCAST_URL:-https://pasta.thinkplay.chatgpt.site/appcast.xml}"
 EXPECTED_DMG_URL="${EXPECTED_DMG_URL:-https://github.com/crmitchelmore/pasta/releases/download/v${VERSION}/Pasta-${VERSION}.dmg}"
 APPCAST_WAIT_SECONDS="${APPCAST_WAIT_SECONDS:-300}"
 VERIFY_TMP="${VERIFY_TMP:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}/pasta-verify-release"

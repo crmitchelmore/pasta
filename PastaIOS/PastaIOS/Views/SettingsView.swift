@@ -177,7 +177,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("settings.version")
             }
-            Link(destination: URL(string: "https://pasta-app.com/privacy")!) {
+            Link(destination: URL(string: "https://pasta.thinkplay.chatgpt.site/privacy")!) {
                 Label("Privacy Policy", systemImage: "hand.raised")
             }
             .accessibilityIdentifier("settings.privacyPolicy")

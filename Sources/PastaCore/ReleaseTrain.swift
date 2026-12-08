@@ -23,7 +23,7 @@ public enum ReleaseTrain: String, Codable, Sendable {
     public var iosCloudContainer: String { "iCloud.com.pasta.ios" }
     /// The direct macOS app's container. Mac Alpha stays isolated from Stable.
     public var cloudContainer: String { self == .alpha ? "iCloud.com.pasta.ios.alpha" : "iCloud.com.pasta.ios" }
-    public var feedURL: String { self == .alpha ? "https://pasta-app.com/alpha/appcast.xml" : "https://pasta-app.com/appcast.xml" }
+    public var feedURL: String { self == .alpha ? "https://pasta.thinkplay.chatgpt.site/alpha/appcast.xml" : "https://pasta.thinkplay.chatgpt.site/appcast.xml" }
     public var tailnetPort: UInt16 { self == .alpha ? 45874 : 45873 }
     public func namespace(_ stable: String) -> String { self == .alpha ? stable + ".alpha" : stable }
     public func acceptsPeer(_ train: String?) -> Bool { (train ?? "stable") == rawValue }

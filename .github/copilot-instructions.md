@@ -324,7 +324,7 @@ All entitlements live in `Resources/release.entitlements` (committed). Both CI a
 
 ## Sparkle Auto-Updates
 
-- Feed URL: `https://pasta-app.com/appcast.xml` (deployed to Cloudflare Pages); Alpha uses its own feed at `https://pasta-app.com/alpha/appcast.xml`
+- Feed URL: `https://pasta.thinkplay.chatgpt.site/appcast.xml` (served by OpenAI Sites from GitHub Releases); Alpha uses its own feed at `https://pasta.thinkplay.chatgpt.site/alpha/appcast.xml`
 - The release workflow generates and uploads `appcast.xml` with EdDSA signatures
 - Keys are stored in GitHub Secrets: `SPARKLE_PUBLIC_KEY`, `SPARKLE_PRIVATE_KEY`
 - UpdaterManager wraps SPUStandardUpdaterController for SwiftUI integration

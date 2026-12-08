@@ -1,7 +1,7 @@
 // Contract test for the Sparkle appcast shipped from landing-page/appcast.xml.
 //
 // Runs offline in plain Node on every push/PR (see .github/workflows/ci.yml,
-// job "appcast-contract"). The macOS app reads https://pasta-app.com/appcast.xml
+// job "appcast-contract"). Existing Mac releases read https://pasta-app.com/appcast.xml
 // via SUFeedURL, so a malformed feed here silently breaks auto-updates.
 //
 // Note on freshness: .github/workflows/release.yml regenerates the appcast,

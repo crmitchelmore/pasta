@@ -419,6 +419,10 @@ jobs:
         for app in "$APP_DIR" "$APP_DIR_ARM64" "$APP_DIR_X86_64"; do
           python3 scripts/verify-release-train-archive.py "$app" "$RUNNER_TEMP/release-manifest.json" mac-direct
         done
+    - name: Check migration with the previously shipped channel's Sparkle key
+      env:
+        CANDIDATE_DMG: ${{ steps.dmg.outputs.dmg_file }}
+      run: bash scripts/ci-verify-feed-transition.sh "$RELEASE_TRAIN" "$APP_DIR" "$CANDIDATE_DMG" "$APPCAST_PATH"
     - name: Stage immutable candidate assets
       env:
         DMG_FILE: ${{ steps.dmg.outputs.dmg_file }}

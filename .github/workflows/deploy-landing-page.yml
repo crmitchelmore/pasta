@@ -51,7 +51,7 @@ jobs:
         # back while deploying a previously tested landing-page commit.
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 https://pasta-app.com/appcast.xml -o landing-page/appcast.xml
+          curl -fsSL --retry 3 https://pasta.thinkplay.chatgpt.site/appcast.xml -o landing-page/appcast.xml
           grep -q "<item>" landing-page/appcast.xml || { echo "::error::Fetched appcast has no <item>; refusing to deploy"; exit 1; }
           echo "Preserving live appcast: $(grep -oE '<title>Version [0-9.]+</title>' landing-page/appcast.xml | head -1)"
 
