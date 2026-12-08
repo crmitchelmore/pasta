@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { DMG_URL, compareSemver, latestGitTagVersion, parseAppcast } from '../support/appcast.mjs';
 
 const ORIGIN = process.env.LANDING_LIVE_ORIGIN ?? 'https://pasta.thinkplay.chatgpt.site';
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 60_000; // Includes Sites, GitHub and release-asset CDN redirects.
 const UA = 'pasta-landing-live-probe/1 (+https://github.com/crmitchelmore/pasta)';
 
 async function probe(url, { method = 'HEAD', redirect = 'manual' } = {}) {
@@ -52,10 +52,17 @@ test('live: /download redirects straight to the DMG for the visitor\'s chip', as
 });
 
 test('live: appcast.xml is served, parses, and its top DMG is downloadable', async (t) => {
-  const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET', redirect: 'follow' });
-  assert.equal(response.status, 200, `GET ${ORIGIN}/appcast.xml`);
-  assert.match(response.headers.get('cache-control') ?? '', /max-age=\d+/, 'appcast Cache-Control from _headers');
-
+  const url = `${ORIGIN}/appcast.xml`;
+  const endpoint = await probe(url, {method: 'GET'});
+  assert.ok([200, 302].includes(endpoint.status), `GET ${url} returned ${endpoint.status}`);
+  assert.match(endpoint.headers.get('cache-control') ?? '', /max-age=\d+/, 'feed endpoint cache lifetime');
+  let response = endpoint;
+  if (endpoint.status === 302) {
+    const destination = endpoint.headers.get('location');
+    assert.equal(destination, 'https://github.com/crmitchelmore/pasta/releases/latest/download/appcast.xml');
+    response = await probe(destination, {method: 'GET', redirect: 'follow'});
+  }
+  assert.equal(response.status, 200, 'published feed asset');
   const appcast = parseAppcast(await response.text());
   assert.ok(appcast.items.length >= 1, 'live appcast has no items');
   const top = appcast.items[0];
