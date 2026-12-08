@@ -1,10 +1,10 @@
 # Pasta Landing Page
 
-This is the landing page for [pasta-app.com](https://pasta-app.com).
+This is the landing page for [pasta.thinkplay.chatgpt.site](https://pasta.thinkplay.chatgpt.site).
 
 ## Deployment
 
-The landing page is automatically deployed to Cloudflare Pages when:
+OpenAI Sites hosts the canonical website and resolves its update feeds from GitHub Releases. Cloudflare Pages continues serving the legacy hostname for installed clients. Its compatibility copy is deployed when:
 1. Changes are pushed to `landing-page/` directory on `main` branch
 2. A new release is created (updates appcast.xml)
 
@@ -62,7 +62,7 @@ npx playwright install --with-deps chromium   # once
 npm test               # contract checks + Playwright smoke suite
 npm run test:contract  # appcast.xml, _redirects, _headers and _worker.js (plain Node, ~1s)
 npm run test:e2e       # Playwright smoke suite (Chromium, ~10s)
-npm run test:live      # ADVISORY: probes https://pasta-app.com (needs network)
+npm run test:live      # ADVISORY: probes https://pasta.thinkplay.chatgpt.site (needs network)
 npm run report         # open the last Playwright HTML report
 ```
 

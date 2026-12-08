@@ -11,9 +11,9 @@ require 'open3'
 module AppleRelease
   BETA_APP_DESCRIPTION = 'Pasta is a privacy-first clipboard history manager. TestFlight builds are Pasta Alpha: pre-release builds for trying clipboard history, search, sync and experimental features before they reach the App Store.'
   BETA_BUILD_LOCALE = 'en-US'
-  BETA_FEEDBACK_EMAIL = 'support@pasta-app.com'
-  BETA_MARKETING_URL = 'https://pasta-app.com'
-  BETA_PRIVACY_POLICY_URL = 'https://pasta-app.com/privacy'
+  BETA_FEEDBACK_EMAIL = 'chrismitchelmore@gmail.com'
+  BETA_MARKETING_URL = 'https://pasta.thinkplay.chatgpt.site'
+  BETA_PRIVACY_POLICY_URL = 'https://pasta.thinkplay.chatgpt.site/privacy'
   # TestFlight groups on the main Pasta app record. Alpha builds go to the
   # external (public link) group after Beta App Review; the optional internal
   # group receives them as soon as Apple has processed the build.

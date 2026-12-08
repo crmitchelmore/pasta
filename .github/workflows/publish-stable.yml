@@ -105,7 +105,7 @@ jobs:
           cat << 'EOF'
           name "Pasta"
           desc "Blazing-fast, local-first clipboard history manager for macOS"
-          homepage "https://pasta-app.com"
+          homepage "https://pasta.thinkplay.chatgpt.site"
 
           livecheck do
             url :url
@@ -133,7 +133,14 @@ jobs:
 
         echo "==> Homebrew tap updated successfully"
     - name: Verify published Stable from outside
-      run: scripts/ci-verify-release.sh "$RELEASE_VERSION"
+      env:
+        CANDIDATE: ${{ inputs.candidate }}
+      run: |
+        set -euo pipefail
+        # The public feed is always canonical. The shipped URL belongs to the frozen app.
+        EXPECTED_FEED_URL=$(git show "$CANDIDATE:Sources/PastaCore/Resources/ReleaseTrains.json" | jq -er '.stable.feedURL')
+        export EXPECTED_FEED_URL
+        scripts/ci-verify-release.sh "$RELEASE_VERSION"
     - name: Withdraw failed Stable publication
       if: always() && (failure() || cancelled())
       env:

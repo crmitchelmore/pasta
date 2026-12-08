@@ -15,11 +15,35 @@ deletes or modifies it.
 The supported distribution surfaces are the existing direct macOS/Sparkle app and
 iOS TestFlight/App Store app. This does not add a macOS App Store target.
 
+## Website and Sparkle transition
+The canonical origin is https://pasta.thinkplay.chatgpt.site. Keep the existing
+HTTPS endpoints at pasta-app.com serving the Stable and Alpha feeds separately for
+installed Macs. Both origins must advertise the same signed enclosure and build
+on each channel. Older clients need the legacy route until they install an update
+with the new embedded URL. Users who miss that bridge need a same-channel manual
+download. Leave the old DNS, certificate and Pages routes in place.
+
+On an isolated Mac with synthetic history, start with Stable 1.11.0 or Alpha 54.
+Use the app's Check for Updates to install the higher signed build on the same
+channel. Verify the installed bundle ID, build, embedded feed and Sparkle public
+key, then check again with the old hostname blocked on that test machine.
+Confirm the new feed is contacted and the synthetic history survives. Record the
+two installed build numbers and the observed requests before closing the transition.
+
+Stage the App Store Marketing URL as https://pasta.thinkplay.chatgpt.site/,
+Privacy Policy URL as https://pasta.thinkplay.chatgpt.site/privacy, and retain
+https://github.com/crmitchelmore/pasta/issues for Support. Replace the former
+hostname in the Mac-install sentence of each affected localized description.
+Verify editable status and reread each saved field in App Store Connect before
+recording it as live.
+
+## Release automation
+
 Every successful main CI push is eligible for Alpha. `alpha-release.yml` queues
 immutable `alpha-build-N` manifests; an hourly reconciliation catches interrupted
 runs. Automatic allocation was enabled in `Config/ReleasePipeline.json` on
 12 September 2026 so that Alpha builds reach the Sparkle feed
-(`https://pasta-app.com/alpha/appcast.xml` answers 503 "Alpha is not available
+(`https://pasta.thinkplay.chatgpt.site/alpha/appcast.xml` answers 503 "Alpha is not available
 yet" until the first `alpha-latest` pointer exists). Enabling is not delivery
 evidence: signed archives, device coexistence and an installed N to N+1 Sparkle
 update must still be recorded from real runs. The owner can also commission a
@@ -40,7 +64,7 @@ beta review counts as delivered: the hourly Apple reconciler advances it, so the
 Alpha workflow is not redispatched while Apple reviews. Before submission the Pasta app's Beta App
 Review contact is filled from App Store Connect (its Test Information, else its App
 Store review contact); no contact data is committed. TestFlight's privacy policy
-URL is [Pasta's published privacy policy](https://pasta-app.com/privacy), the same
+URL is [Pasta's published privacy policy](https://pasta.thinkplay.chatgpt.site/privacy), the same
 page linked in iOS Settings. This does not change the public App Store listing.
 
 TestFlight groups on the Pasta app (names are fixed in `scripts/release-apple.rb`):

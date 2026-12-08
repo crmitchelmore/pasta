@@ -5,7 +5,7 @@
     "iosBundleIdentifier": "com.pasta.ios",
     "cloudContainer": "iCloud.com.pasta.ios",
     "iosCloudContainer": "iCloud.com.pasta.ios",
-    "feedURL": "https://pasta-app.com/appcast.xml"
+    "feedURL": "https://pasta.thinkplay.chatgpt.site/appcast.xml"
   },
   "alpha": {
     "displayName": "Pasta Alpha",
@@ -13,6 +13,6 @@
     "iosBundleIdentifier": "com.pasta.ios",
     "cloudContainer": "iCloud.com.pasta.ios.alpha",
     "iosCloudContainer": "iCloud.com.pasta.ios",
-    "feedURL": "https://pasta-app.com/alpha/appcast.xml"
+    "feedURL": "https://pasta.thinkplay.chatgpt.site/alpha/appcast.xml"
   }
 }

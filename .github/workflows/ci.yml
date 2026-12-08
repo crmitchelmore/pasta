@@ -239,7 +239,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # ADVISORY: probes the live site (pasta-app.com, GitHub release assets).
+  # ADVISORY: probes the live site (pasta.thinkplay.chatgpt.site, GitHub release assets).
   # continue-on-error keeps a CDN/GitHub hiccup from ever blocking a merge; a red
   # run here is a prompt to look, not a broken build. Main pushes + manual only.
   landing-live-probe:
@@ -270,7 +270,7 @@ jobs:
         # blocked a release (scripts/ci-npm-ci.sh).
         run: ../scripts/ci-npm-ci.sh
 
-      - name: Probe https://pasta-app.com
+      - name: Probe https://pasta.thinkplay.chatgpt.site
         working-directory: landing-page
         run: npm run test:live
 

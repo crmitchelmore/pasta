@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DMG_URL, compareSemver, latestGitTagVersion, parseAppcast } from '../support/appcast.mjs';
 
-const ORIGIN = process.env.LANDING_LIVE_ORIGIN ?? 'https://pasta-app.com';
-const TIMEOUT_MS = 20_000;
+const ORIGIN = process.env.LANDING_LIVE_ORIGIN ?? 'https://pasta.thinkplay.chatgpt.site';
+const TIMEOUT_MS = 60_000; // Includes Sites, GitHub and release-asset CDN redirects.
 const UA = 'pasta-landing-live-probe/1 (+https://github.com/crmitchelmore/pasta)';
 
 async function probe(url, { method = 'HEAD', redirect = 'manual' } = {}) {
@@ -30,7 +30,7 @@ test(`live: ${ORIGIN}/ responds 200 with security headers`, async () => {
 });
 
 test('live: /download redirects straight to the DMG for the visitor\'s chip', async () => {
-  const appcast = parseAppcast(await (await probe(`${ORIGIN}/appcast.xml`, { method: 'GET' })).text());
+  const appcast = parseAppcast(await (await probe(`${ORIGIN}/appcast.xml`, { method: 'GET', redirect: 'follow' })).text());
   const universal = appcast.items[0]?.enclosure.url ?? '';
   assert.match(universal, DMG_URL, 'live top enclosure URL');
 
@@ -52,10 +52,17 @@ test('live: /download redirects straight to the DMG for the visitor\'s chip', as
 });
 
 test('live: appcast.xml is served, parses, and its top DMG is downloadable', async (t) => {
-  const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET' });
-  assert.equal(response.status, 200, `GET ${ORIGIN}/appcast.xml`);
-  assert.match(response.headers.get('cache-control') ?? '', /max-age=\d+/, 'appcast Cache-Control from _headers');
-
+  const url = `${ORIGIN}/appcast.xml`;
+  const endpoint = await probe(url, {method: 'GET'});
+  assert.ok([200, 302].includes(endpoint.status), `GET ${url} returned ${endpoint.status}`);
+  assert.match(endpoint.headers.get('cache-control') ?? '', /max-age=\d+/, 'feed endpoint cache lifetime');
+  let response = endpoint;
+  if (endpoint.status === 302) {
+    const destination = endpoint.headers.get('location');
+    assert.equal(destination, 'https://github.com/crmitchelmore/pasta/releases/latest/download/appcast.xml');
+    response = await probe(destination, {method: 'GET', redirect: 'follow'});
+  }
+  assert.equal(response.status, 200, 'published feed asset');
   const appcast = parseAppcast(await response.text());
   assert.ok(appcast.items.length >= 1, 'live appcast has no items');
   const top = appcast.items[0];
@@ -84,7 +91,7 @@ test('live: appcast top version equals the newest PUBLISHED GitHub release', asy
   assert.match(published, /^\d+\.\d+\.\d+$/, 'Invalid published release version');
   const latestTag = latestGitTagVersion();
 
-  const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET' });
+  const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET', redirect: 'follow' });
   assert.equal(response.status, 200);
   const { items } = parseAppcast(await response.text());
   const live = items[0].shortVersion;
@@ -99,5 +106,23 @@ test('live: appcast top version equals the newest PUBLISHED GitHub release', asy
   );
   if (latestTag && compareSemver(latestTag, published) > 0) {
     t.diagnostic(`note: tag v${latestTag} exists but is not published; its release failed or is still in flight`);
+  }
+});
+
+test('legacy and canonical feed endpoints offer the same signed update on each channel', async () => {
+  for (const [path, enclosurePattern] of [
+    ['/appcast.xml', DMG_URL],
+    ['/alpha/appcast.xml', /^https:\/\/github\.com\/crmitchelmore\/pasta\/releases\/download\/alpha-build-[1-9]\d*\/Pasta-Alpha-[\d.]+\.dmg$/],
+  ]) {
+    const [legacy, canonical] = await Promise.all(['https://pasta-app.com', ORIGIN].map(async origin => {
+      const response = await probe(origin + path, {method: 'GET', redirect: 'follow'});
+      assert.equal(response.status, 200, origin + path);
+      const item = parseAppcast(await response.text()).items[0];
+      assert.match(item.enclosure.url, enclosurePattern);
+      assert.equal(Buffer.from(item.enclosure.edSignature, 'base64').length, 64);
+      assert.match(item.buildVersion, /^\d+$/);
+      return [item.buildVersion, item.enclosure.url, item.enclosure.length, item.enclosure.edSignature];
+    }));
+    assert.deepEqual(legacy, canonical, path);
   }
 });
