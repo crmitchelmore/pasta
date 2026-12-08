@@ -35,14 +35,22 @@ printf '%s  %s\n' "$digest" "$scratch/baseline.dmg" | shasum -a 256 -c -
 hdiutil attach "$scratch/baseline.dmg" -mountpoint "$scratch/mount" -nobrowse -readonly -noautoopen
 old="$scratch/mount/$name.app"
 codesign --verify --deep --strict "$old"
-python3 - "$old" "$app" "$feed_path" "$feed" "$dmg" <<'PY'
+# Only an immutable candidate that predates the migration may retain its old URL.
+# New descendants cannot opt out by putting a legacy hostname back into config.
+introduced=$(git log -1 --first-parent --diff-filter=A --format=%H "$GITHUB_SHA" -- scripts/ci-verify-feed-transition.sh)
+test -n "$introduced"
+expected_origin=https://pasta.thinkplay.chatgpt.site
+if git merge-base --is-ancestor "$(git rev-parse HEAD)" "$introduced^"; then
+  expected_origin=https://pasta-app.com
+fi
+python3 - "$old" "$app" "$feed_path" "$feed" "$dmg" "$expected_origin" <<'PY'
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-old_app, new_app, feed_path, feed, dmg = sys.argv[1:]
+old_app, new_app, feed_path, feed, dmg, expected_origin = sys.argv[1:]
 def info(bundle):
     with (Path(bundle) / "Contents/Info.plist").open("rb") as file:
         return plistlib.load(file)
@@ -52,7 +60,7 @@ for key in ("CFBundleIdentifier", "SUPublicEDKey"):
         raise SystemExit(f"Legacy client mismatch: {key}")
 if old["SUFeedURL"] != "https://pasta-app.com" + feed_path:
     raise SystemExit("Unexpected baseline feed")
-if new["SUFeedURL"] != "https://pasta.thinkplay.chatgpt.site" + feed_path:
+if new["SUFeedURL"] != expected_origin + feed_path:
     raise SystemExit("Unexpected candidate feed")
 item = ET.parse(feed).find("./channel/item")
 ns = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"

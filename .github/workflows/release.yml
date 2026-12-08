@@ -422,7 +422,10 @@ jobs:
     - name: Check migration with the previously shipped channel's Sparkle key
       env:
         CANDIDATE_DMG: ${{ steps.dmg.outputs.dmg_file }}
-      run: bash scripts/ci-verify-feed-transition.sh "$RELEASE_TRAIN" "$APP_DIR" "$CANDIDATE_DMG" "$APPCAST_PATH"
+      run: |
+        # The working tree is the selected source, which may predate this verifier.
+        git show "$GITHUB_SHA:scripts/ci-verify-feed-transition.sh" > "$RUNNER_TEMP/check-feed-transition.sh"
+        bash "$RUNNER_TEMP/check-feed-transition.sh" "$RELEASE_TRAIN" "$APP_DIR" "$CANDIDATE_DMG" "$APPCAST_PATH"
     - name: Stage immutable candidate assets
       env:
         DMG_FILE: ${{ steps.dmg.outputs.dmg_file }}
