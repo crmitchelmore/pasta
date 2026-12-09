@@ -45,3 +45,11 @@ test('missing outcome evidence is rejected', async () => {
   const { options } = fixture();
   await assert.rejects(reportMonitorResult({ ...options, status: '' }), /Missing monitor/);
 });
+
+test('incident separates unavailable release evidence from a verified mismatch', async () => {
+  for (const [freshness, expected] of [['unavailable', /comparison did not run/], ['mismatch', /differs from the verified/]]) {
+    const { calls, options } = fixture();
+    await reportMonitorResult({ ...options, freshness });
+    assert.match(calls[0][1].body, expected);
+  }
+});

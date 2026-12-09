@@ -5,7 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DMG_URL, compareSemver, latestGitTagVersion, parseAppcast } from '../support/appcast.mjs';
+import { appendFileSync } from 'node:fs';
+import { readReleaseReference } from '../support/release-reference.mjs';
+import { DMG_URL, compareReleaseReference, compareSemver, latestGitTagVersion, parseAppcast } from '../support/appcast.mjs';
 
 const ORIGIN = process.env.LANDING_LIVE_ORIGIN ?? 'https://pasta.thinkplay.chatgpt.site';
 const TIMEOUT_MS = 60_000; // Includes Sites, GitHub and release-asset CDN redirects.
@@ -81,29 +83,30 @@ test('live: appcast top version equals the newest PUBLISHED GitHub release', asy
   // not the newest tag: a tag whose release failed before publication must not
   // make the live feed look stale (issue #113). GitHub's releases/latest
   // endpoint is exactly that definition.
-  const api = await fetch('https://api.github.com/repos/crmitchelmore/pasta/releases/latest', {
-    headers: { 'user-agent': UA, accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  assert.equal(api.status, 200, 'Cannot verify published release: GitHub releases/latest unavailable');
-  const body = await api.json();
-  const published = String(body.tag_name ?? '').replace(/^v/, '');
-  assert.match(published, /^\d+\.\d+\.\d+$/, 'Invalid published release version');
+  const scheduled = process.env.PASTA_MONITOR_RELEASE;
+  const reference = scheduled === undefined ? await readReleaseReference(async () => {
+    const api = await fetch('https://api.github.com/repos/crmitchelmore/pasta/releases/latest', {
+      headers: { 'user-agent': UA, accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: 'error',
+    });
+    if (!api.ok) throw Object.assign(new Error('Release lookup failed'), { status: api.status });
+    return api.json();
+  }) : JSON.parse(scheduled);
+
+  let live;
+  if (!reference.unavailable) {
+    const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET', redirect: 'follow' });
+    assert.equal(response.status, 200);
+    live = parseAppcast(await response.text()).items[0].shortVersion;
+  }
+  const comparison = compareReleaseReference(live, reference);
+  if (scheduled !== undefined && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `freshness=${comparison.kind}\ndetail=${comparison.detail}\n`);
+  }
+  assert.equal(comparison.kind, 'match', comparison.detail);
   const latestTag = latestGitTagVersion();
-
-  const response = await probe(`${ORIGIN}/appcast.xml`, { method: 'GET', redirect: 'follow' });
-  assert.equal(response.status, 200);
-  const { items } = parseAppcast(await response.text());
-  const live = items[0].shortVersion;
-
-  assert.equal(
-    compareSemver(live, published),
-    0,
-    `live appcast serves ${live} but the newest published release is ${published}. ` +
-      (compareSemver(live, published) < 0
-        ? 'The release workflow did not regenerate/deploy the appcast, or a landing-page deploy overwrote it with a stale copy.'
-        : 'The live feed advertises a version whose release is not published (drafted or pulled); Sparkle clients would hit a dead download.'),
-  );
+  const published = reference.version;
   if (latestTag && compareSemver(latestTag, published) > 0) {
     t.diagnostic(`note: tag v${latestTag} exists but is not published; its release failed or is still in flight`);
   }

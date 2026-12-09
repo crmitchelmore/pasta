@@ -34,6 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -46,25 +47,39 @@ jobs:
         working-directory: landing-page
         run: ../scripts/ci-npm-ci.sh
 
+      - name: Read the published release reference
+        id: release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { readReleaseReference } = await import(`${process.env.GITHUB_WORKSPACE}/landing-page/tests/support/release-reference.mjs`);
+            return readReleaseReference(async () => (await github.rest.repos.getLatestRelease(context.repo)).data);
+
       - name: Probe the live site, appcast and download
+        id: probe
+        env:
+          PASTA_MONITOR_RELEASE: ${{ steps.release.outputs.result }}
         working-directory: landing-page
         run: npm run test:live
 
       - name: Summarise
         if: always()
+        env:
+          RELEASE_COMPARISON: ${{ steps.probe.outputs.detail }}
         run: |
           {
             echo "## Production monitor — $(date -u +'%Y-%m-%d %H:%MZ')"
             echo
             echo "- Result: **${{ job.status }}**"
-            echo "- Live appcast top item: $(curl -fsSL https://pasta.thinkplay.chatgpt.site/appcast.xml | grep -oE '<title>Version [0-9.]+</title>' | head -1 | sed -E 's/<[^>]+>//g')"
-            echo "- Newest published release: $(curl -fsSL -H 'accept: application/vnd.github+json' https://api.github.com/repos/${{ github.repository }}/releases/latest | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4)"
+            echo "- Release comparison: ${RELEASE_COMPARISON:-did not complete. See probe log.}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Route the monitor outcome to its owner
         if: always()
+        env:
+          RELEASE_FRESHNESS: ${{ steps.probe.outputs.freshness }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { reportMonitorResult } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci-monitor-incident.mjs`);
-            await reportMonitorResult({ github, ...context.repo, runId: context.runId, status: '${{ job.status }}' });
+            await reportMonitorResult({ github, ...context.repo, runId: context.runId, status: '${{ job.status }}', freshness: process.env.RELEASE_FRESHNESS });
