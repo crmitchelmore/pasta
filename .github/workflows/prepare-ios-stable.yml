@@ -1,0 +1,106 @@
+name: Prepare iOS-only Stable
+permissions:
+  contents: write
+  actions: read
+on:
+  workflow_dispatch:
+    inputs:
+      alpha:
+        description: Physically reviewed Internal Alpha manifest tag
+        required: true
+        type: string
+      reviewed_build:
+        description: Exact Internal Alpha build physically tested
+        required: true
+        type: string
+      apple_build_id:
+        description: Apple build ID from the private Internal Alpha delivery receipt
+        required: true
+        type: string
+      alpha_delivery_run:
+        description: Successful Internal Alpha delivery workflow run ID
+        required: true
+        type: string
+      alpha_delivery_attempt:
+        description: Successful attempt of that delivery run
+        required: true
+        type: string
+      physical_review_passed:
+        description: Confirm physical Duo layout, navigation, accessibility and real iCloud sync on this exact build
+        default: false
+        type: boolean
+      ios_version:
+        description: Intended numeric App Store version
+        required: true
+        type: string
+      replace_unstarted_candidate:
+        description: Reserve only a fresh build for this candidate after proving its export was skipped
+        required: false
+        default: ''
+        type: string
+concurrency:
+  group: pasta-ios-app-store-review
+  queue: max
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.physical_review_passed
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-manifest-allocation
+      queue: max
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Verify the owner-reviewed Internal Alpha against Apple and the original delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_DATA: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ALPHA: ${{ inputs.alpha }}
+          REVIEWED_BUILD: ${{ inputs.reviewed_build }}
+          APPLE_BUILD_ID: ${{ inputs.apple_build_id }}
+          DELIVERY_RUN: ${{ inputs.alpha_delivery_run }}
+          DELIVERY_ATTEMPT: ${{ inputs.alpha_delivery_attempt }}
+          IOS_VERSION: ${{ inputs.ios_version }}
+          REPLACE_UNSTARTED: ${{ inputs.replace_unstarted_candidate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ASC_KEY_PATH=$(mktemp "$RUNNER_TEMP/ios-stable-key.XXXXXXXX")
+          export ASC_KEY_PATH
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          printf '%s' "$KEY_DATA" | base64 --decode > "$ASC_KEY_PATH"
+          ruby scripts/ios-only-stable.rb physical-review "$ALPHA" "$REVIEWED_BUILD" "$APPLE_BUILD_ID" \
+            "$DELIVERY_RUN" "$DELIVERY_ATTEMPT" "$IOS_VERSION" "$RUNNER_TEMP/physical-review.json"
+          if [ -n "$REPLACE_UNSTARTED" ]; then
+            ruby scripts/ios-only-stable.rb verify-unstarted-replacement "$REPLACE_UNSTARTED" "$RUNNER_TEMP/unstarted-replacement.json"
+          fi
+      - name: Allocate only the iOS store build
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALPHA: ${{ inputs.alpha }}
+          IOS_VERSION: ${{ inputs.ios_version }}
+          REPLACE_UNSTARTED: ${{ inputs.replace_unstarted_candidate }}
+        run: |
+          set -euo pipefail
+          replacement=()
+          if [ -n "$REPLACE_UNSTARTED" ]; then
+            replacement=(--unstarted-replacement "$RUNNER_TEMP/unstarted-replacement.json")
+          fi
+          node scripts/release-train.mjs prepare-ios-stable --alpha "$ALPHA" --ios-version "$IOS_VERSION" \
+            --physical-review "$RUNNER_TEMP/physical-review.json" "${replacement[@]}"
+  ios:
+    needs: prepare
+    if: inputs.replace_unstarted_candidate == ''
+    uses: ./.github/workflows/release-ios.yml
+    with:
+      manifest: ${{ needs.prepare.outputs.tag }}
+      ios_only_stable: true
+    secrets: inherit

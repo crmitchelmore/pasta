@@ -56,15 +56,7 @@ def capture(*command):
     return subprocess.run(command, check=True, capture_output=True)
 
 
-def main(archive, manifest_path, destination, team):
-    manifest = json.loads(manifest_path.read_text())
-    ios = manifest["surfaces"]["ios"]
-    if (manifest["train"] != "alpha" or manifest.get("distribution") != "internal-testflight-only"
-            or not re.fullmatch(r"[a-f0-9]{40}", manifest["source"])
-            or not re.fullmatch(r"[0-9A-Z]{10}", team)
-            or not re.fullmatch(r"\d+\.\d+\.\d+", ios["version"])
-            or not re.fullmatch(r"[1-9]\d{0,3}(?:\.\d{1,2}){0,2}", ios["build"])):
-        raise ValueError("Expected an approved internal-only iOS Alpha manifest")
+def verify_archive(archive, manifest_path, team):
     app = archive / "Products/Applications/PastaIOS.app"
     info = plistlib.loads((app / "Info.plist").read_bytes())
     selected_sdk = capture("xcrun", "--sdk", "iphoneos", "--show-sdk-version").stdout.decode().strip()
@@ -75,6 +67,19 @@ def main(archive, manifest_path, destination, team):
     profile = plistlib.loads(capture("security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")).stdout)
     verify_signing(identity, plistlib.loads(entitlements), profile, team)
     subprocess.run([sys.executable, "scripts/verify-release-train-archive.py", str(app), str(manifest_path), "ios"], check=True)
+    return selected_sdk, profile, entitlements
+
+
+def main(archive, manifest_path, destination, team):
+    manifest = json.loads(manifest_path.read_text())
+    ios = manifest["surfaces"]["ios"]
+    if (manifest["train"] != "alpha" or manifest.get("distribution") != "internal-testflight-only"
+            or not re.fullmatch(r"[a-f0-9]{40}", manifest["source"])
+            or not re.fullmatch(r"[0-9A-Z]{10}", team)
+            or not re.fullmatch(r"\d+\.\d+\.\d+", ios["version"])
+            or not re.fullmatch(r"[1-9]\d{0,3}(?:\.\d{1,2}){0,2}", ios["build"])):
+        raise ValueError("Expected an approved internal-only iOS Alpha manifest")
+    _, profile, entitlements = verify_archive(archive, manifest_path, team)
     destination.mkdir(exist_ok=False, mode=0o700)
     entitlements_path = destination / "entitlements.plist"
     entitlements_path.write_bytes(entitlements)

@@ -462,3 +462,6 @@ class ReleaseAppleTest < Minitest::Test
     assert_empty client.posts
   end
 end
+
+# This is the Apple suite invoked by the CI contract job.
+require_relative 'ios_only_stable_test'

@@ -46,7 +46,7 @@ if (args[0] === 'api') {
   ]);
   assert.doesNotMatch(output, /\[skip ci\]/i);
   assert.ok(calls.findIndex(args => args[1] === 'checks') < calls.indexOf(merge));
-  assert.equal(calls.filter(args => args[0] === 'api' && args[1].includes('/runs?')).length, 36);
+  assert.equal(calls.filter(args => args[0] === 'api' && args[1].includes('/runs?')).length, publicationWorkflows.length * 5 + 1);
   assert.equal(calls.filter(args => args[0] === 'api' && args[1].includes('/git/ref/')).length, 3);
 
   writeFileSync(log, '');
@@ -89,9 +89,11 @@ test('all lanes and statuses are checked, and an advancing main fails closed', a
     return path.includes('/git/ref/') ? { object: { sha: 'a' } } : { workflow_runs: [] };
   } };
   await verifyMergeWindow(options);
-  assert.equal(seen.length, 38);
-  for (const workflow of ['ci.yml', 'release.yml', 'release-ios.yml', 'deploy-landing-page.yml', 'alpha-release.yml', 'prepare-stable.yml', 'publish-stable.yml']) {
-    assert.ok(seen.some(path => path.includes(`${workflow}/runs?status=queued`)));
+  for (const workflow of ['ci.yml', 'release.yml', 'release-ios.yml', 'deploy-landing-page.yml', 'alpha-release.yml', 'prepare-stable.yml', 'publish-stable.yml',
+    'prepare-ios-stable.yml', 'submit-ios-stable.yml']) {
+    for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
+      assert.ok(seen.some(path => path.includes(`${workflow}/runs?status=${status}`)));
+    }
   }
   let refs = 0;
   options.api = async path => path.includes('status=completed') ? greenMain : path.includes('/git/ref/')
