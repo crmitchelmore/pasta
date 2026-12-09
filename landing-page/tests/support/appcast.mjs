@@ -183,3 +183,14 @@ export function assessFreshness({ top, latestTag, latestPublished, requireLatest
   }
   return { level: 'ok', message: `appcast top ${top} is not behind any known release` };
 }
+
+export function compareReleaseReference(live, reference) {
+  if (reference.unavailable) {
+    return { kind: 'unavailable', detail: `GitHub releases/latest unavailable (${reference.unavailable}). Version comparison did not run.` };
+  }
+  const difference = compareSemver(live, reference.version);
+  if (difference === 0) {
+    return { kind: 'match', detail: `Appcast and published release agree at ${live}.` };
+  }
+  return { kind: 'mismatch', detail: `Appcast version ${live} is ${difference < 0 ? 'behind' : 'ahead of'} published release ${reference.version}.` };
+}
