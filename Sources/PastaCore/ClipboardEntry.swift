@@ -239,13 +239,19 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
         )
         lazyPayload = payload.isEmpty ? nil : payload
         #if os(macOS)
-        // Verify and fault in immutable file pages during the background read,
-        // not on the paste keystroke. Clean pages can be reclaimed by macOS.
+        // Sync keeps the immutable file only for a matching content hash.
+        // Prepare its reclaimable pages off the paste path without hashing
+        // every pixel again for each search.
         if contentType == .image || contentType == .screenshot,
            let count = rawDataByteCount, let imagePath, let hash = storedContentHash,
            imagePath.hasSuffix("/\(hash).dat"), Self.isSHA256Hex(hash),
            let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath), options: .mappedIfSafe),
-           data.count == count, Self.sha256Hex(data) == hash {
+           data.count == count {
+            data.withUnsafeBytes { bytes in
+                if let base = bytes.baseAddress {
+                    _ = madvise(UnsafeMutableRawPointer(mutating: base), bytes.count, MADV_WILLNEED)
+                }
+            }
             storedRawData = data
         }
         #endif
