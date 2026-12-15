@@ -15,6 +15,13 @@ two-device clipboard journey. Use this map when describing release confidence.
 | Sparkle release | Live feed/DMG verification checks metadata, signatures, notarization and launch; failure drafts the GitHub release. | No installed older app is driven through Sparkle's update UI and relaunch. Drafting does not undo already-downloaded copies. |
 | TestFlight | Processing must report `VALID`; rejection or unverified timeout fails. | Upload has already occurred. `VALID` is processing acceptance, not an installed-device journey or external tester approval. Timeout does not cancel processing. |
 
+`LazyHistoryPayloadTests` checks that file-backed images stay deferred across
+history, refresh and search, and that preview and copy still recover the bytes.
+For memory comparisons, use the same synthetic image history on both builds,
+measure physical footprint (including compressed pages) after loading and
+browsing, and compare CPU time, first paint, search, first preview and paste.
+Deferred byte counts alone do not establish a process memory reduction.
+
 Native CI and direct-release workers use `scripts/ci-swift.sh` to keep dependency
 pins, the package cache and scratch storage consistent. Guarded runners build
 inside their assigned storage; ARM/Intel builds have separate scratch roots.

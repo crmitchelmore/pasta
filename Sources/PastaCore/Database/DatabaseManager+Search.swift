@@ -99,16 +99,14 @@ extension DatabaseManager {
 
             let sql = """
             WITH ranked AS (\(rankSQL))
-            SELECT e.*
+            SELECT \(Self.listProjection)
             FROM ranked
-            JOIN \(ClipboardEntry.databaseTableName) e ON e.rowid = ranked.rid
+            JOIN \(ClipboardEntry.databaseTableName) ON clipboard_entries.rowid = ranked.rid
             ORDER BY ranked.rank ASC
             """
 
-            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(rankArgs))
-            return rows.compactMap { row in
-                try? ClipboardEntry(row: row)
-            }
+            let rows = try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(rankArgs))
+            return try decodeHistory(rows).entries
         }
     }
 

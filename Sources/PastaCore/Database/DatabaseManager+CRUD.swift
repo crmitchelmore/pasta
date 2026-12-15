@@ -260,16 +260,11 @@ extension DatabaseManager {
     /// stay in the database: the entry keeps a content preview and loads the
     /// full value on first access (see `ClipboardEntry.content`), so a
     /// history with multi-megabyte entries no longer holds them all in memory.
-    /// Image raw data is always fetched because rows thumbnail it.
+    /// Mac thumbnails need inline image bytes only when there is no file.
     public func fetchHistoryPage(after cursor: HistoryCursor?, limit: Int) throws -> HistoryPage {
         guard limit > 0 else { return HistoryPage(entries: [], nextCursor: cursor) }
 
-        // `octet_length` reads the byte length from the record header; on
-        // older SQLite `length(text)` would read every character, so fetch
-        // full rows there instead.
-        let lazy = Self.supportsOctetLength
-        let projection = lazy ? Self.lazyHistoryProjection : "rowid, *"
-        let reader = dbWriter
+        let projection = Self.historyProjection
         return try dbWriter.read { db in
             // The row-value comparison compiles to a single index SEARCH; the
             // equivalent `ts < ? OR (ts = ? AND rowid < ?)` degrades to a SCAN.
@@ -284,7 +279,6 @@ extension DatabaseManager {
                     LIMIT :limit
                     """,
                     arguments: ["ts": cursor.timestamp, "rowid": cursor.rowID, "limit": limit]
-                        + Self.lazyHistoryArguments(lazy)
                 )
             } else {
                 rows = try Row.fetchCursor(
@@ -294,67 +288,93 @@ extension DatabaseManager {
                     ORDER BY timestamp DESC, rowid DESC
                     LIMIT :limit
                     """,
-                    arguments: ["limit": limit] + Self.lazyHistoryArguments(lazy)
+                    arguments: ["limit": limit]
                 )
             }
 
-            // Decode straight off the cursor: materialising `[Row]` first and
-            // decoding the copies was ~2.5x slower over a 50k walk. The cursor
-            // timestamp comes from the decoded entry (already a `Date`; it
-            // round-trips to the identical stored string) so only rowid is
-            // read per row.
-            var entries: [ClipboardEntry] = []
-            entries.reserveCapacity(limit)
-            var lastRowID: Int64?
-            while let row = try rows.next() {
-                var entry = try ClipboardEntry(row: row)
-                // Positional reads: the projection fixes these columns'
-                // indexes, and name lookups cost per row over a full walk.
-                if lazy {
-                    let contentBytes: Int? = row[1]
-                    let rawDataBytes: Int? = row[2]
-                    let metadataBytes: Int? = row[3]
-                    if contentBytes != nil || rawDataBytes != nil || metadataBytes != nil {
-                        entry.attachLazyPayload(
-                            contentByteCount: contentBytes,
-                            rawDataByteCount: rawDataBytes,
-                            metadataByteCount: metadataBytes,
-                            storedContentHash: row[4],
-                            reader: reader,
-                            rowKey: row[5]
-                        )
-                    }
-                }
-                entries.append(entry)
-                lastRowID = row[0]
-            }
-
-            let nextCursor = entries.last.flatMap { last in
-                lastRowID.map { HistoryCursor(timestamp: last.timestamp, rowID: $0) }
-            }
-            return HistoryPage(entries: entries, nextCursor: nextCursor)
+            return try decodeHistory(rows, capacity: limit)
         }
     }
 
-    /// `fetchHistoryPage`'s lazy column list. Indexes 0-5 are read
-    /// positionally: rowid, then the full byte lengths of lazy content, raw
-    /// data and metadata (NULL when fetched in full), the stored content hash
-    /// of lazy content, and the row's `id` (lazy loads match it verbatim).
-    private static let lazyHistoryProjection = """
-    rowid,
-    CASE WHEN octet_length(content) > :lazyBytes THEN octet_length(content) END,
-    CASE WHEN contentType NOT IN ('image', 'screenshot') AND length(rawData) > :lazyBytes THEN length(rawData) END,
-    CASE WHEN octet_length(metadata) > :lazyBytes THEN octet_length(metadata) END,
-    CASE WHEN octet_length(content) > :lazyBytes THEN contentHash END,
-    id, contentType, imagePath, timestamp, copyCount, sourceApp, parentEntryId,
-    isSynced, isPinned, contentTypeMask, cloudSyncAllowed, receivedViaTailnet,
-    CASE WHEN octet_length(content) > :lazyBytes THEN substr(content, 1, :previewChars) ELSE content END AS content,
-    CASE WHEN contentType NOT IN ('image', 'screenshot') AND length(rawData) > :lazyBytes THEN NULL ELSE rawData END AS rawData,
-    CASE WHEN octet_length(metadata) > :lazyBytes THEN NULL ELSE metadata END AS metadata
-    """
+    // Search highlights and iOS detail views need full text. Neither needs
+    // to read large BLOBs just to display a list. length(BLOB) is O(1) even
+    // on SQLite versions without octet_length(TEXT).
+    static let listProjection = makeProjection(deferText: false)
+    private static let historyProjection = makeProjection(deferText: supportsOctetLength)
 
-    private static func lazyHistoryArguments(_ lazy: Bool) -> StatementArguments {
-        lazy ? ["lazyBytes": LazyPayload.thresholdBytes, "previewChars": LazyPayload.previewCharacters] : [:]
+    private static func makeProjection(deferText: Bool) -> String {
+        let threshold = LazyPayload.thresholdBytes
+        #if os(iOS)
+        let deferRaw = "length(rawData) > \(threshold)"
+        #else
+        let deferRaw = "length(rawData) > \(threshold) AND (imagePath IS NOT NULL OR contentType NOT IN ('image', 'screenshot'))"
+        #endif
+        let contentBytes = deferText ? "octet_length(content)" : "NULL"
+        let metadataBytes = deferText ? "octet_length(metadata)" : "NULL"
+        let content = "\(contentBytes) > \(threshold)"
+        let metadata = "\(metadataBytes) > \(threshold)"
+        return """
+        clipboard_entries.rowid,
+        CASE WHEN \(content) THEN \(contentBytes) END,
+        CASE WHEN \(deferRaw) THEN length(rawData) END,
+        CASE WHEN \(metadata) THEN \(metadataBytes) END,
+        CASE WHEN \(content) THEN contentHash END,
+        id, contentType, imagePath, timestamp, copyCount, sourceApp, parentEntryId,
+        isSynced, isPinned, contentTypeMask, cloudSyncAllowed, receivedViaTailnet,
+        CASE WHEN \(content) THEN substr(content, 1, \(LazyPayload.previewCharacters)) ELSE content END AS content,
+        CASE WHEN \(deferRaw) THEN NULL ELSE rawData END AS rawData,
+        CASE WHEN \(metadata) THEN NULL ELSE metadata END AS metadata
+        """
+    }
+
+    // Decode directly from the cursor; copying every Row first more than
+    // doubled the time for a 50k walk. Both projections fix indexes 0-5.
+    func decodeHistory(_ rows: RowCursor, capacity: Int = 0) throws -> HistoryPage {
+        var entries: [ClipboardEntry] = []
+        entries.reserveCapacity(min(capacity, 4096))
+        var lastRowID: Int64?
+        while let row = try rows.next() {
+            var entry = try ClipboardEntry(row: row)
+            let contentBytes: Int? = row[1]
+            let rawDataBytes: Int? = row[2]
+            let metadataBytes: Int? = row[3]
+            if contentBytes != nil || rawDataBytes != nil || metadataBytes != nil {
+                entry.attachLazyPayload(
+                    contentByteCount: contentBytes, rawDataByteCount: rawDataBytes,
+                    metadataByteCount: metadataBytes, storedContentHash: row[4],
+                    reader: dbWriter, rowKey: row[5]
+                )
+            }
+            entries.append(entry)
+            lastRowID = row[0]
+        }
+        let cursor = entries.last.flatMap { last in
+            lastRowID.map { HistoryCursor(timestamp: last.timestamp, rowID: $0) }
+        }
+        return HistoryPage(entries: entries, nextCursor: cursor)
+    }
+
+    /// A single snapshot, including for the companion's unlimited history.
+    public func fetchHistoryList(contentType: ContentType? = nil, pinnedOnly: Bool = false, limit: Int = -1) throws -> [ClipboardEntry] {
+        var sql = "SELECT \(Self.listProjection) FROM clipboard_entries WHERE 1"
+        var arguments: StatementArguments = []
+        if let contentType {
+            sql += " AND contentType = ?"
+            arguments += [contentType.rawValue]
+        }
+        if pinnedOnly { sql += " AND isPinned = 1" }
+        sql += " ORDER BY timestamp DESC, rowid DESC LIMIT ?"
+        arguments += [limit]
+        return try dbWriter.read { db in
+            try decodeHistory(Row.fetchCursor(db, sql: sql, arguments: arguments)).entries
+        }
+    }
+
+    public func fetchHistoryEntry(id: UUID) throws -> ClipboardEntry? {
+        try dbWriter.read { db in
+            let rows = try Row.fetchCursor(db, sql: "SELECT \(Self.historyProjection) FROM clipboard_entries WHERE id = ?", arguments: [id.uuidString])
+            return try decodeHistory(rows).entries.first
+        }
     }
 
     public func countEntries() throws -> Int {

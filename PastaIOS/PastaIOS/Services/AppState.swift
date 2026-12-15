@@ -319,7 +319,7 @@ final class AppState: ObservableObject {
         entriesGeneration += 1
         let generation = entriesGeneration
         let loaded = try await Task.detached(priority: .userInitiated) {
-            try database.fetchAll()
+            try database.fetchHistoryList()
         }.value
         if generation == entriesGeneration {
             entries = loaded

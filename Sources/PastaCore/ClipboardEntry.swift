@@ -165,6 +165,16 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     /// UTF-8 byte length of the full content. Never loads.
     public var contentByteCount: Int { lazyPayload?.contentByteCount ?? storedContent.utf8.count }
 
+    /// Byte length without loading the BLOB on the UI thread.
+    public var rawDataByteCount: Int? { lazyPayload?.rawDataByteCount ?? storedRawData?.count }
+
+    /// A decoded preview outlives its input; don't retain a second copy in history.
+    public func imagePreviewData() throws -> Data? {
+        guard contentType == .image || contentType == .screenshot else { return nil }
+        guard let lazyPayload, lazyPayload.rawDataByteCount != nil else { return storedRawData }
+        return try lazyPayload.loader.rawData(cacheResult: false)
+    }
+
     /// UTF-8 byte length of the full metadata, or `nil` without metadata. Never loads.
     public var metadataByteCount: Int? { lazyPayload?.metadataByteCount ?? storedMetadata?.utf8.count }
 
