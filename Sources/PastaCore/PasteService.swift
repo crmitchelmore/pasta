@@ -239,7 +239,8 @@ public final class PasteService {
     private func makeContents(for entry: ClipboardEntry) -> Contents? {
         switch entry.contentType {
         case .image, .screenshot:
-            if let data = entry.mappedImageForPaste ?? entry.rawData {
+            // Try rawData first, then load from imagePath if needed
+            if let data = entry.rawData {
                 return .imageTIFF(data)
             } else if let imagePath = entry.imagePath,
                       let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)) {
