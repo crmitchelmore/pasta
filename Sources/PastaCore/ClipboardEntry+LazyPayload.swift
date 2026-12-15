@@ -25,7 +25,7 @@ struct LazyPayload: Sendable {
     var rawDataByteCount: Int?
     /// Byte length of the full metadata; `nil` when it was fetched in full.
     var metadataByteCount: Int?
-    /// The row's stored `contentHash`, valid while content stays lazy.
+    /// Stored identity for deferred text and content-addressed image files.
     let storedContentHash: String?
     let loader: LazyPayloadLoader
 

@@ -168,6 +168,18 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     /// Byte length without loading the BLOB on the UI thread.
     public var rawDataByteCount: Int? { lazyPayload?.rawDataByteCount ?? storedRawData?.count }
 
+    /// Sync keeps a local image file only when the incoming image hash matches.
+    /// Map that immutable file for paste instead of copying a large SQLite BLOB.
+    var mappedImageForPaste: Data? {
+        guard let count = lazyPayload?.rawDataByteCount, let imagePath,
+              let hash = lazyPayload?.storedContentHash, Self.isSHA256Hex(hash) else { return nil }
+        let url = URL(fileURLWithPath: imagePath)
+        guard url.lastPathComponent == "\(hash).dat",
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              data.count == count else { return nil }
+        return data
+    }
+
     /// A decoded preview outlives its input; don't retain a second copy in history.
     public func imagePreviewData() throws -> Data? {
         guard contentType == .image || contentType == .screenshot else { return nil }

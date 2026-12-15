@@ -229,6 +229,14 @@ final class LazyHistoryPayloadTests: XCTestCase {
         _ = try database.insert(image)
         XCTAssertTrue(service.copy(try historyEntry(image.id)))
         XCTAssertEqual(pasteboard.written, .imageTIFF(largeRawData))
+        let storage = try ImageStorageManager(imagesDirectoryURL: directory)
+        let path = try storage.saveImage(largeRawData)
+        let cached = ClipboardEntry(content: "cached", contentType: .image, rawData: largeRawData, imagePath: path)
+        _ = try database.insert(cached, deduplicate: false)
+        let row = try historyEntry(cached.id)
+        XCTAssertTrue(service.copy(row))
+        XCTAssertEqual(pasteboard.written, .imageTIFF(largeRawData))
+        XCTAssertTrue(row.hasUnloadedPayload)
         #endif
 
         // A deleted row falls back to its preview but never persists it.

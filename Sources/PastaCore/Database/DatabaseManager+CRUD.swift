@@ -318,7 +318,7 @@ extension DatabaseManager {
         CASE WHEN \(content) THEN \(contentBytes) END,
         CASE WHEN \(deferRaw) THEN length(rawData) END,
         CASE WHEN \(metadata) THEN \(metadataBytes) END,
-        CASE WHEN \(content) THEN contentHash END,
+        CASE WHEN \(content) OR imagePath IS NOT NULL THEN contentHash END,
         id, contentType, imagePath, timestamp, copyCount, sourceApp, parentEntryId,
         isSynced, isPinned, contentTypeMask, cloudSyncAllowed, receivedViaTailnet,
         CASE WHEN \(content) THEN substr(content, 1, \(LazyPayload.previewCharacters)) ELSE content END AS content,
