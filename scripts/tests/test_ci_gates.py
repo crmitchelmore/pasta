@@ -42,6 +42,8 @@ import os, sys
 from pathlib import Path
 if '-onlyUsePackageVersionsFromResolvedFile' not in sys.argv:
     sys.exit('The native gate must preserve strict dependency resolution')
+if '-derivedDataPath' not in sys.argv or sys.argv[sys.argv.index('-derivedDataPath') + 1] != os.environ['DERIVED_DATA']:
+    sys.exit('Settings, build and test must reuse the resolved package workspace')
 if '-showBuildSettings' in sys.argv:
     print('Build settings for action build and target PastaSync:')
     print('    SWIFT_ACTIVE_COMPILATION_CONDITIONS = PASTA_IOS_CLOUDKIT_PROVISIONED')

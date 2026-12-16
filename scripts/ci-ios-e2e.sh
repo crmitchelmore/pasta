@@ -103,9 +103,12 @@ cmd_resolve() {
 cmd_verify_release_settings() {
   echo "==> Verifying Release build settings for $SCHEME"
   local settings conds
+  # Reuse resolve's SourcePackages instead of downloading binary targets
+  # into a second workspace backed by the same runner artifact cache.
   if ! settings="$(xcodebuild -showBuildSettings \
       -onlyUsePackageVersionsFromResolvedFile \
       -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+      -derivedDataPath "$DERIVED_DATA" \
       -destination 'generic/platform=iOS' 2>&1)"; then
     echo "::error::xcodebuild -showBuildSettings failed for $SCHEME (Release); cannot prove the CloudKit compile flag is set."
     printf '%s\n' "$settings" | tail -20
