@@ -72,12 +72,12 @@ final class LazyHistoryPayloadTests: XCTestCase {
         XCTAssertEqual(try database.dbWriter.read { _ in readLazy.content }, largeContent)
         XCTAssertEqual(try database.dbWriter.write { _ in writeLazy.metadata }, largeMetadata)
 
-        // Every fetch other than the history page stays full.
+        // General-purpose fetches stay full.
         XCTAssertFalse(try XCTUnwrap(database.fetch(id: original.id)).hasUnloadedPayload)
         XCTAssertFalse(try XCTUnwrap(database.fetchAll().first).hasUnloadedPayload)
         XCTAssertFalse(try XCTUnwrap(database.fetchRecent(limit: 1).first).hasUnloadedPayload)
 
-        // Small rows and image rows (which thumbnail their raw data) are never deferred.
+        // Mac thumbnails without a file still need the inline bytes.
         let small = ClipboardEntry(content: "hello", contentType: .text, metadata: #"{"emails":[]}"#)
         let image = ClipboardEntry(content: "image", contentType: .image, rawData: largeRawData)
         _ = try database.insert(small, deduplicate: false)
@@ -88,7 +88,11 @@ final class LazyHistoryPayloadTests: XCTestCase {
         XCTAssertEqual(fetchedSmall.previewContent, "hello")
         XCTAssertEqual(fetchedSmall, try database.fetch(id: small.id))
         let fetchedImage = try historyEntry(image.id)
+        #if os(iOS)
+        XCTAssertTrue(fetchedImage.hasUnloadedPayload)
+        #else
         XCTAssertFalse(fetchedImage.hasUnloadedPayload)
+        #endif
         XCTAssertEqual(fetchedImage.rawData, largeRawData)
 
         let paged = try makeDatabase()
@@ -119,6 +123,27 @@ final class LazyHistoryPayloadTests: XCTestCase {
         XCTAssertEqual(entries.count, 20)
         XCTAssertLessThan(retained * 3, full, "retained \(retained) of \(full) bytes")
         XCTAssertTrue(entries.allSatisfy(\.hasUnloadedPayload))
+    }
+
+    func testFileBackedImagesStayLightThroughRefreshAndSearch() throws {
+        let image = ClipboardEntry(content: "snapshot", contentType: .screenshot, rawData: largeRawData,
+                                   imagePath: "/missing/snapshot.dat", isPinned: true)
+        _ = try database.insert(image)
+        _ = try database.insert(ClipboardEntry(content: "other", contentType: .image))
+        let results = try [
+            historyEntry(image.id),
+            XCTUnwrap(database.fetchHistoryEntry(id: image.id)),
+            XCTUnwrap(database.fetchHistoryList(contentType: .screenshot, pinnedOnly: true, limit: 1).first),
+            XCTUnwrap(database.searchFTS(query: "snap", contentType: nil).first)
+        ]
+        for entry in results {
+            XCTAssertEqual(entry.id, image.id)
+            XCTAssertEqual(entry.rawDataByteCount, largeRawData.count)
+            XCTAssertTrue(entry.hasUnloadedPayload)
+            XCTAssertEqual(try entry.imagePreviewData(), largeRawData)
+            XCTAssertTrue(entry.hasUnloadedPayload, "Preview must not pin the input bytes")
+            XCTAssertEqual(entry.rawData, largeRawData)
+        }
     }
 
     func testEqualityNeverLoadsAndSettersReplaceLazyColumns() throws {
@@ -161,6 +186,10 @@ final class LazyHistoryPayloadTests: XCTestCase {
         entry.rawData = nil
         XCTAssertNil(entry.rawData)
         XCTAssertFalse(entry.hasUnloadedPayload)
+        XCTAssertTrue(refetched.hasUnloadedPayload)
+        XCTAssertEqual(refetched.content, largeContent)
+        XCTAssertEqual(refetched.metadata, largeMetadata)
+        XCTAssertEqual(refetched.rawData, largeRawData)
     }
 
     func testPersistenceAndPasteUseTheFullPayload() throws {
@@ -199,6 +228,19 @@ final class LazyHistoryPayloadTests: XCTestCase {
         let service = PasteService(pasteboard: pasteboard, simulator: Simulator(), isAccessibilityTrusted: { true })
         XCTAssertTrue(service.copy(lazyText))
         XCTAssertEqual(pasteboard.written, .text(largeContent))
+        let image = ClipboardEntry(content: "photo", contentType: .image, rawData: largeRawData,
+                                   imagePath: "/missing/photo.dat")
+        _ = try database.insert(image)
+        XCTAssertTrue(service.copy(try historyEntry(image.id)))
+        XCTAssertEqual(pasteboard.written, .imageTIFF(largeRawData))
+        let storage = try ImageStorageManager(imagesDirectoryURL: directory)
+        let path = try storage.saveImage(largeRawData)
+        let cached = ClipboardEntry(content: "cached", contentType: .image, rawData: largeRawData, imagePath: path)
+        _ = try database.insert(cached, deduplicate: false)
+        let row = try historyEntry(cached.id)
+        XCTAssertTrue(service.copy(row))
+        XCTAssertEqual(pasteboard.written, .imageTIFF(largeRawData))
+        XCTAssertTrue(row.hasUnloadedPayload)
         #endif
 
         // A deleted row falls back to its preview but never persists it.

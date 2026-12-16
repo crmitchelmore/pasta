@@ -32,17 +32,21 @@ struct EntryListView: View {
             // `$entries` publishes before the property changes, so use the
             // delivered value rather than reading `appState.entries`.
             .onReceive(appState.$entries) { entries in
-                rebuild(from: entries)
+                var counts: [ContentType: Int] = [:]
+                for entry in entries {
+                    counts[entry.contentType, default: 0] += 1
+                }
+                typeCounts = counts
+                sections = TimeGrouper.group(entries, filter: selectedFilter)
             }
             .onChange(of: selectedFilter) { _, _ in
-                rebuild(from: appState.entries)
-            }
-            .onAppear {
-                rebuild(from: appState.entries)
+                sections = TimeGrouper.group(appState.entries, filter: selectedFilter)
             }
             // Re-bucket relative sections ("Last Minute") as time passes.
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { rebuild(from: appState.entries) }
+                if phase == .active {
+                    sections = TimeGrouper.group(appState.entries, filter: selectedFilter)
+                }
             }
     }
 
@@ -107,16 +111,6 @@ struct EntryListView: View {
         .accessibilityLabel("Copy entry")
         .accessibilityValue(copied ? "Copied" : "")
         .accessibilityIdentifier("history.copy")
-    }
-
-    private func rebuild(from entries: [ClipboardEntry]) {
-        var counts: [ContentType: Int] = [:]
-        for entry in entries {
-            counts[entry.contentType, default: 0] += 1
-        }
-        typeCounts = counts
-        let filtered = selectedFilter.map { type in entries.filter { $0.contentType == type } } ?? entries
-        sections = TimeGrouper.group(filtered)
     }
 
     // MARK: - Filter Chips

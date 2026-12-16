@@ -288,7 +288,7 @@ final class BackgroundService: ObservableObject {
         let ids = pulled.modifiedIDs
         let generation = localMutationGeneration
         let fetched = await Task.detached(priority: .utility) {
-            Result { try ids.compactMap { try db.fetch(id: $0) } }
+            Result { try ids.compactMap { try db.fetchHistoryEntry(id: $0) } }
         }.value
         // A local edit (e.g. a pin) during the read may be newer than `rows`.
         guard case .success(let rows) = fetched,
@@ -508,7 +508,7 @@ final class BackgroundService: ObservableObject {
         let generation = localMutationGeneration
 
         let latestHead = await Task.detached(priority: .userInitiated) {
-            (try? db.fetchRecent(limit: headLimit)) ?? []
+            (try? db.fetchHistoryPage(after: nil, limit: headLimit).entries) ?? []
         }.value
 
         guard !latestHead.isEmpty else {
@@ -1138,7 +1138,7 @@ final class BackgroundService: ObservableObject {
         let db = database
         let generation = localMutationGeneration
         let rows = await Task.detached(priority: .utility) {
-            ids.compactMap { try? db.fetch(id: $0) }
+            ids.compactMap { try? db.fetchHistoryEntry(id: $0) }
         }.value
         // A reload that started during the read sees the change itself.
         guard refreshTask == nil else { return }

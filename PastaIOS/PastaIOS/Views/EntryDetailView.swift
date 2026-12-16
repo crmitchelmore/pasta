@@ -40,7 +40,7 @@ struct EntryDetailView: View {
 
     init(entry: ClipboardEntry) {
         self.entry = entry
-        let hasImageData = entry.rawData.map { !$0.isEmpty } ?? false
+        let hasImageData = (entry.rawDataByteCount ?? 0) > 0
         _imageState = State(initialValue: hasImageData ? .loading : .unavailable)
     }
 
@@ -152,15 +152,15 @@ struct EntryDetailView: View {
             detectedItems = Array(items.prefix(limit))
             hasMoreDetectedItems = items.count > limit
         }
-        .task(id: ImageDecodeKey(entryID: entry.id, byteCount: entry.rawData?.count ?? 0)) {
+        .task(id: ImageDecodeKey(entryID: entry.id, byteCount: entry.rawDataByteCount ?? 0)) {
             guard entry.contentType == .image || entry.contentType == .screenshot,
-                  let data = entry.rawData, !data.isEmpty else {
+                  (entry.rawDataByteCount ?? 0) > 0 else {
                 imageState = .unavailable
                 return
             }
             if case .unavailable = imageState { imageState = .loading }
-            let image = await Task.detached(priority: .userInitiated) {
-                Self.decodeImage(data)
+            let image = await Task.detached(priority: .userInitiated) { [entry] in
+                (try? entry.imagePreviewData()).flatMap { Self.decodeImage($0) }
             }.value
             guard !Task.isCancelled else { return }
             imageState = image.map(ImageState.loaded) ?? .unavailable

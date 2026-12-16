@@ -196,7 +196,7 @@ final class AppState: ObservableObject {
 
     private func refreshPendingUploadFeedback() {
         if let message = SyncAccountRecovery.captureFeedback(
-            count: entries.filter(\.isAwaitingUpload).count,
+            count: entries.lazy.filter(\.isAwaitingUpload).count,
             syncEnabled: isICloudSyncEnabled,
             availability: iCloudStatus,
             isBusy: isCheckingSync || isResettingSync,
@@ -283,7 +283,7 @@ final class AppState: ObservableObject {
                 try Task.checkCancellation()
                 try await syncManager.pullChanges(into: database)
                 let loaded = try await self.loadEntries()
-                pendingUploadCount = loaded.filter(\.isAwaitingUpload).count
+                pendingUploadCount = loaded.lazy.filter(\.isAwaitingUpload).count
                 try Task.checkCancellation()
                 completedSync = true
             }
@@ -319,7 +319,7 @@ final class AppState: ObservableObject {
         entriesGeneration += 1
         let generation = entriesGeneration
         let loaded = try await Task.detached(priority: .userInitiated) {
-            try database.fetchAll()
+            try database.fetchHistoryList()
         }.value
         if generation == entriesGeneration {
             entries = loaded

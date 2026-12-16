@@ -269,7 +269,7 @@ public final class QuickSearchManager: ObservableObject {
                 Result {
                     try Task.checkCancellation()
                     if let database {
-                        return try database.fetchRecent(contentType: filter, limit: 50, pinnedOnly: pinned)
+                        return try database.fetchHistoryList(contentType: filter, pinnedOnly: pinned, limit: 50)
                     }
                     return Array(snapshot.lazy
                         .filter { !pinned || $0.isPinned }

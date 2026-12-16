@@ -25,7 +25,7 @@ struct LazyPayload: Sendable {
     var rawDataByteCount: Int?
     /// Byte length of the full metadata; `nil` when it was fetched in full.
     var metadataByteCount: Int?
-    /// The row's stored `contentHash`, valid while content stays lazy.
+    /// Stored identity for deferred text and content-addressed image files.
     let storedContentHash: String?
     let loader: LazyPayloadLoader
 
@@ -96,7 +96,9 @@ final class LazyPayloadLoader: @unchecked Sendable {
         }
         return content
     }
-    func rawData() throws -> Data? { Data.fromDatabaseValue(try load(.rawData)) }
+    func rawData(cacheResult: Bool = true) throws -> Data? {
+        Data.fromDatabaseValue(try load(.rawData, cacheResult: cacheResult))
+    }
     func metadata() throws -> String? { String.fromDatabaseValue(try load(.metadata)) }
 
     func hasLoaded(_ payload: LazyPayload) -> Bool {
@@ -107,7 +109,7 @@ final class LazyPayloadLoader: @unchecked Sendable {
             && (payload.metadataByteCount == nil || cache[.metadata] != nil)
     }
 
-    private func load(_ column: PayloadColumn) throws -> DatabaseValue {
+    private func load(_ column: PayloadColumn, cacheResult: Bool = true) throws -> DatabaseValue {
         lock.lock()
         if let cached = cache[column] {
             lock.unlock()
@@ -136,6 +138,7 @@ final class LazyPayloadLoader: @unchecked Sendable {
             throw error
         }
 
+        guard cacheResult else { return value }
         lock.lock()
         defer { lock.unlock() }
         if let cached = cache[column] { return cached }

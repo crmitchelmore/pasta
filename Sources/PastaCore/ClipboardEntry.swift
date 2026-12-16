@@ -114,7 +114,14 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     public var receivedViaTailnet: Bool
     /// Payload columns `DatabaseManager.fetchHistoryPage` left in the
     /// database; `nil` for fully loaded entries.
-    private var lazyPayload: LazyPayload?
+    // Only oversized rows pay for the three lengths, hash and loader.
+    // Copies share immutable state; editing one column replaces its box.
+    private final class DeferredColumns: Sendable {
+        let payload: LazyPayload
+        init(_ payload: LazyPayload) { self.payload = payload }
+    }
+    private var deferredColumns: DeferredColumns?
+    private var lazyPayload: LazyPayload? { deferredColumns?.payload }
 
     /// Whether this entry was extracted from a parent entry.
     public var isExtracted: Bool { parentEntryId != nil }
@@ -165,6 +172,16 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     /// UTF-8 byte length of the full content. Never loads.
     public var contentByteCount: Int { lazyPayload?.contentByteCount ?? storedContent.utf8.count }
 
+    /// Byte length without loading the BLOB on the UI thread.
+    public var rawDataByteCount: Int? { lazyPayload?.rawDataByteCount ?? storedRawData?.count }
+
+    /// A decoded preview outlives its input; don't retain a second copy in history.
+    public func imagePreviewData() throws -> Data? {
+        guard contentType == .image || contentType == .screenshot else { return nil }
+        guard storedRawData == nil, let lazyPayload, lazyPayload.rawDataByteCount != nil else { return storedRawData }
+        return try lazyPayload.loader.rawData(cacheResult: false)
+    }
+
     /// UTF-8 byte length of the full metadata, or `nil` without metadata. Never loads.
     public var metadataByteCount: Int? { lazyPayload?.metadataByteCount ?? storedMetadata?.utf8.count }
 
@@ -177,7 +194,7 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     }
 
     private func loadedRawData() throws -> Data? {
-        guard let lazyPayload, lazyPayload.rawDataByteCount != nil else { return storedRawData }
+        guard storedRawData == nil, let lazyPayload, lazyPayload.rawDataByteCount != nil else { return storedRawData }
         return try lazyPayload.loader.rawData()
     }
 
@@ -204,9 +221,9 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     }
 
     private mutating func materialize(_ column: WritableKeyPath<LazyPayload, Int?>) {
-        guard lazyPayload?[keyPath: column] != nil else { return }
-        lazyPayload?[keyPath: column] = nil
-        if lazyPayload?.isEmpty == true { lazyPayload = nil }
+        guard var payload = lazyPayload, payload[keyPath: column] != nil else { return }
+        payload[keyPath: column] = nil
+        deferredColumns = payload.isEmpty ? nil : DeferredColumns(payload)
     }
 
     /// Marks payload columns a lazy history projection left out. Each count
@@ -227,7 +244,24 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
             storedContentHash: storedContentHash,
             loader: LazyPayloadLoader(reader: reader, key: rowKey)
         )
-        lazyPayload = payload.isEmpty ? nil : payload
+        deferredColumns = DeferredColumns(payload)
+        #if os(macOS)
+        // Sync keeps the immutable file only for a matching content hash.
+        // Prepare its reclaimable pages off the paste path without hashing
+        // every pixel again for each search.
+        if contentType == .image || contentType == .screenshot,
+           let count = rawDataByteCount, let imagePath, let hash = storedContentHash,
+           imagePath.hasSuffix("/\(hash).dat"), Self.isSHA256Hex(hash),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath), options: .mappedIfSafe),
+           data.count == count {
+            data.withUnsafeBytes { bytes in
+                if let base = bytes.baseAddress {
+                    _ = madvise(UnsafeMutableRawPointer(mutating: base), bytes.count, MADV_WILLNEED)
+                }
+            }
+            storedRawData = data
+        }
+        #endif
     }
 
     public init(
