@@ -19,9 +19,10 @@ public enum HistoryWindow {
     ) -> [ClipboardEntry] {
         guard limit > 0 else { return [] }
 
-        var seen = Set<UUID>()
+        let capacity = min(limit, head.count + current.count)
+        var seen = Set<UUID>(minimumCapacity: capacity)
         var merged: [ClipboardEntry] = []
-        merged.reserveCapacity(min(limit, head.count + current.count))
+        merged.reserveCapacity(capacity)
 
         for entry in head {
             guard seen.insert(entry.id).inserted else { continue }
@@ -91,7 +92,8 @@ public enum HistoryWindow {
         var updated = current
         var changed = false
         var remaining = byID.count
-        for index in updated.indices where remaining > 0 {
+        for index in updated.indices {
+            if remaining == 0 { break }
             guard let row = byID[updated[index].id] else { continue }
             remaining -= 1
             guard row != updated[index] else { continue }

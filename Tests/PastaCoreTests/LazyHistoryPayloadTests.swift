@@ -186,6 +186,10 @@ final class LazyHistoryPayloadTests: XCTestCase {
         entry.rawData = nil
         XCTAssertNil(entry.rawData)
         XCTAssertFalse(entry.hasUnloadedPayload)
+        XCTAssertTrue(refetched.hasUnloadedPayload)
+        XCTAssertEqual(refetched.content, largeContent)
+        XCTAssertEqual(refetched.metadata, largeMetadata)
+        XCTAssertEqual(refetched.rawData, largeRawData)
     }
 
     func testPersistenceAndPasteUseTheFullPayload() throws {

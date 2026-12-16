@@ -114,7 +114,14 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     public var receivedViaTailnet: Bool
     /// Payload columns `DatabaseManager.fetchHistoryPage` left in the
     /// database; `nil` for fully loaded entries.
-    private var lazyPayload: LazyPayload?
+    // Only oversized rows pay for the three lengths, hash and loader.
+    // Copies share immutable state; editing one column replaces its box.
+    private final class DeferredColumns: Sendable {
+        let payload: LazyPayload
+        init(_ payload: LazyPayload) { self.payload = payload }
+    }
+    private var deferredColumns: DeferredColumns?
+    private var lazyPayload: LazyPayload? { deferredColumns?.payload }
 
     /// Whether this entry was extracted from a parent entry.
     public var isExtracted: Bool { parentEntryId != nil }
@@ -214,9 +221,9 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
     }
 
     private mutating func materialize(_ column: WritableKeyPath<LazyPayload, Int?>) {
-        guard lazyPayload?[keyPath: column] != nil else { return }
-        lazyPayload?[keyPath: column] = nil
-        if lazyPayload?.isEmpty == true { lazyPayload = nil }
+        guard var payload = lazyPayload, payload[keyPath: column] != nil else { return }
+        payload[keyPath: column] = nil
+        deferredColumns = payload.isEmpty ? nil : DeferredColumns(payload)
     }
 
     /// Marks payload columns a lazy history projection left out. Each count
@@ -237,7 +244,7 @@ public struct ClipboardEntry: Codable, FetchableRecord, PersistableRecord, Senda
             storedContentHash: storedContentHash,
             loader: LazyPayloadLoader(reader: reader, key: rowKey)
         )
-        lazyPayload = payload.isEmpty ? nil : payload
+        deferredColumns = DeferredColumns(payload)
         #if os(macOS)
         // Sync keeps the immutable file only for a matching content hash.
         // Prepare its reclaimable pages off the paste path without hashing

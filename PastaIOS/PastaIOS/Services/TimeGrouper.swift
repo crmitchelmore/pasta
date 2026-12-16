@@ -3,7 +3,7 @@ import PastaCore
 
 /// Groups clipboard entries into time-based sections.
 enum TimeGrouper {
-    static func group(_ entries: [ClipboardEntry]) -> [(String, [ClipboardEntry])] {
+    static func group(_ entries: [ClipboardEntry], filter: ContentType? = nil) -> [(String, [ClipboardEntry])] {
         let now = Date()
         let calendar = Calendar.current
 
@@ -23,7 +23,7 @@ enum TimeGrouper {
         let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)!
         let startOfWeek = calendar.date(from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now))!
 
-        for entry in entries {
+        for entry in entries where filter == nil || entry.contentType == filter {
             if entry.timestamp > oneMinuteAgo {
                 lastMinute.append(entry)
             } else if entry.timestamp > fiveMinutesAgo {
