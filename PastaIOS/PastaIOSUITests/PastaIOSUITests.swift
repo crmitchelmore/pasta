@@ -332,8 +332,8 @@ final class PastaIOSUITests: PastaUITestCase {
 
     /// Sync starts only with explicit consent. A failed retry in the
     /// unprovisioned simulator gives a visible next action and keeps offline
-    /// history; consent and its withdrawal both persist across relaunch.
-    func testSyncConsentRetryAndWithdrawalPersistWithoutDeletingHistory() {
+    /// history and consent persist across relaunch.
+    func testSyncConsentAndRetryKeepOfflineHistory() {
         let token = "OfflineRecovery\(UUID().uuidString.prefix(8))"
         launchApp(pasteboard: token)
         waitForMainUI()
@@ -366,6 +366,16 @@ final class PastaIOSUITests: PastaUITestCase {
         openTab("Settings", expecting: "settings.list")
         assertConsent(true, "Consent must persist across relaunch")
         assertEntryCount("1", "Offline history must survive relaunch after retries")
+    }
+
+    func testWithdrawalPersistsWithoutDeletingHistory() {
+        launchApp(pasteboard: "WithdrawConsent\(UUID().uuidString.prefix(8))")
+        waitForMainUI()
+        openTab("Settings", expecting: "settings.list")
+        setSyncConsent(true)
+        relaunch()
+        openTab("Settings", expecting: "settings.list")
+        assertEntryCount("1", "History must exist before withdrawing consent")
         setSyncConsent(false)
         XCTAssertTrue(element("settings.iCloudStatus").label.contains("Off"))
         XCTAssertFalse(element("settings.syncNow").isEnabled, "Withdrawn consent must disable Sync Now")
