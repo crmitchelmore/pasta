@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 from datetime import datetime, timedelta
+from scripts.ios_sdk import verify_sdk
 
 spec = importlib.util.spec_from_file_location(
     "internal_alpha", Path(__file__).resolve().parents[1] / "internal-ios-alpha-export.py"
@@ -13,7 +14,8 @@ spec.loader.exec_module(internal_alpha)
 class InternalIOSAlphaExportTest(unittest.TestCase):
     def test_device_archive_matches_selected_duo_sdk(self):
         info = {"DTPlatformName": "iphoneos", "DTSDKName": "iphoneos27.2"}
-        internal_alpha.verify_sdk(info, "27.2")
+        verify_sdk(info, "27.2")
+        verify_sdk(dict(info, DTSDKName="iphoneos27.1"), "27.1")
         for archive, tool in [
             (info, "27.1"),
             (dict(info, DTSDKName="iphoneos27.0"), "27.0"),
@@ -21,7 +23,7 @@ class InternalIOSAlphaExportTest(unittest.TestCase):
             (dict(info, DTSDKName="iphoneosbroken"), "27.2"),
         ]:
             with self.subTest(archive=archive, selected=tool), self.assertRaises(ValueError):
-                internal_alpha.verify_sdk(archive, tool)
+                verify_sdk(archive, tool)
 
     def test_export_requires_distribution_identity_and_production_profile(self):
         team = "8X4ZN58TYH"

@@ -11,20 +11,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def sdk_version(value):
-    if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+){1,2}", value):
-        raise ValueError("Missing or invalid iOS SDK version")
-    return tuple(int(component) for component in value.split("."))
-
-
-def verify_sdk(info, selected_sdk):
-    archive_sdk = info.get("DTSDKName", "")
-    if (info.get("DTPlatformName") != "iphoneos" or not archive_sdk.startswith("iphoneos")
-            or sdk_version(archive_sdk.removeprefix("iphoneos")) < (27, 1)
-            or sdk_version(archive_sdk.removeprefix("iphoneos")) != sdk_version(selected_sdk)):
-        raise ValueError("The signed device archive and selected toolchain must use the same iOS SDK, version 27.1 or later")
-
-
 def verify_signing(identity, entitlements, profile, team):
     if (f"TeamIdentifier={team}" not in identity.splitlines()
             or not any(line.startswith("Authority=Apple Distribution:") for line in identity.splitlines())):
@@ -66,9 +52,6 @@ def main(archive, manifest_path, destination, team):
             or not re.fullmatch(r"[1-9]\d{0,3}(?:\.\d{1,2}){0,2}", ios["build"])):
         raise ValueError("Expected an approved internal-only iOS Alpha manifest")
     app = archive / "Products/Applications/PastaIOS.app"
-    info = plistlib.loads((app / "Info.plist").read_bytes())
-    selected_sdk = capture("xcrun", "--sdk", "iphoneos", "--show-sdk-version").stdout.decode().strip()
-    verify_sdk(info, selected_sdk)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     identity = capture("codesign", "-dvv", str(app)).stderr.decode()
     entitlements = capture("codesign", "-d", "--entitlements", ":-", str(app)).stdout

@@ -134,6 +134,7 @@ final class PastaIOSUITests: PastaUITestCase {
         device.orientation = .landscapeLeft
         XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Rotation lost the selected entry")
         XCTAssertTrue(element("detail.copy").isHittable)
+        XCTAssertTrue(element("detail.share").isHittable)
         device.orientation = .portrait
         XCTAssertTrue(detailBar.waitForExistence(timeout: Self.uiTimeout), "Returning to portrait lost the entry")
 
@@ -156,6 +157,12 @@ final class PastaIOSUITests: PastaUITestCase {
         openTab("Search", expecting: "search.list")
         let searchField = search(for: token)
         XCTAssertTrue(element("search.row").waitForExistence(timeout: Self.uiTimeout), "Known query must return the captured entry")
+        device.orientation = .landscapeLeft
+        XCTAssertEqual(searchField.value as? String, token, "Resizing cleared the search query")
+        XCTAssertTrue(element("search.row").waitForExistence(timeout: Self.uiTimeout), "Resizing lost the matching row")
+        device.orientation = .portrait
+        XCTAssertEqual(searchField.value as? String, token)
+        searchField.tap()
         // Start from a populated result set so the no-results assertion cannot
         // pass against the initial empty UI before the async search completes.
         searchField.typeText(" zzqxnosuchentry\(UUID().uuidString.prefix(8))")

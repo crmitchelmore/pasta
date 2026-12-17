@@ -106,7 +106,7 @@ if(command === 'allocate' || command === 'prepare') {
     const versions=train === 'alpha'
         ? {mac:config.versions.mac,ios:alphaIOSVersion(config.versions.ios,ledger.filter(m=>m.train === 'stable').map(m=>m.surfaces.ios.version))}
         : {mac:required('mac-version'),ios:required('ios-version')};
-    const toolchains = {ios: internal ? 'Xcode 27.2' : 'Xcode 27.0', mac: 'Xcode 26.3'};
+    const toolchains = {ios: 'Xcode 27.2', mac: 'Xcode 26.3'};
     const manifest={schema:1,train,tag,source,distribution,...allocation,createdAt:new Date().toISOString(),ci:proof,
         selectedAlpha:alpha?.tag ?? null,toolchain:`macOS: ${toolchains.mac}, iOS: ${toolchains.ios}`,dependenciesHash:digest(git('show',`${source}:Package.resolved`)),surfaces:{}};
     for(const surface of surfaces) {
