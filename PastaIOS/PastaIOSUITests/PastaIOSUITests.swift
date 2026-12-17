@@ -457,7 +457,9 @@ final class PastaIOSUITests: PastaUITestCase {
         let done = app.buttons["whatsNew.done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: Self.uiTimeout), "Done button missing on What's New")
         done.tap()
-        XCTAssertTrue(waitForDisappearance(of: element("whatsNew.list")), "What's New sheet did not dismiss")
+        XCTAssertTrue(whatsNew.wait(for: \.isHittable, toEqual: true, timeout: Self.uiTimeout),
+                      "What's New row did not become interactive after dismissal")
+        XCTAssertFalse(element("whatsNew.list").exists, "What's New sheet did not dismiss")
         XCTAssertTrue(element("settings.list").exists, "Settings list gone after dismissing What's New")
 
         whatsNew.tap()
