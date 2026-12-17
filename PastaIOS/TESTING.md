@@ -154,7 +154,8 @@ in-progress user input to verify when resizing.
 
 Run the capture, detail, search and persistence journey on a small iPhone and
 an iPad. It exercises direct Copy, the selected detail through rotation,
-Search with the keyboard, and deletion. Use the Xcode Device Hub Duo simulator
+Search with the keyboard, and deletion. Release preflight requires the Duo
+simulator. Rotation tests are not a fold transition. Use Xcode Device Hub
 with the iOS 27.1 SDK or later for native verification:
 
 - Open History on the outer display, copy a row, and confirm the list stays

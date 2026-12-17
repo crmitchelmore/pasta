@@ -39,6 +39,7 @@ struct MainTabView: View {
 /// Each tab keeps its own entry selection while the available space changes.
 private struct EntryBrowser<Sidebar: View>: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.horizontalSizeClass) private var width
     @Binding var selection: UUID?
     @ViewBuilder var sidebar: Sidebar
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
@@ -60,6 +61,12 @@ private struct EntryBrowser<Sidebar: View>: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: width) { previous, current in
+            // Reopen the list beside the current detail without rebuilding the tab.
+            if previous == .compact && current == .regular {
+                columns = .doubleColumn
+            }
+        }
         .onChange(of: selectedEntry == nil) { _, isMissing in
             if isMissing { selection = nil }
         }

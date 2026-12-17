@@ -41,13 +41,7 @@ jobs:
     # IOSReleaseNotes.json with the train's own history, which removed the Stable
     # fixture entry the What's New UI test reads and failed every Alpha
     # preflight (alpha-build-1, run 34682319511).
-    - name: Select Xcode
-      if: inputs.internal_only != true
-      uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
-      with:
-        xcode-version: '27.0'
-    - name: Select Xcode 27.2 for Internal Alpha
-      if: inputs.internal_only == true
+    - name: Select Xcode for native iPhone Duo layouts
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.2'
@@ -60,14 +54,14 @@ jobs:
           .build/ios-derived/Build/Intermediates.noindex
 
           '
-        key: ios-release-e2e-xcode27.0-${{ runner.arch }}-${{ hashFiles('Package.resolved', 'PastaIOS/PastaIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+        key: ios-release-e2e-xcode27.2-${{ runner.arch }}-${{ hashFiles('Package.resolved', 'PastaIOS/PastaIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
           'Package.swift', 'PastaIOS/PastaIOS.xcodeproj/project.pbxproj') }}
-        restore-keys: 'ios-release-e2e-xcode27.0-${{ runner.arch }}-
+        restore-keys: 'ios-release-e2e-xcode27.2-${{ runner.arch }}-
 
           '
     - name: Create iPhone simulator
       env:
-        PASTA_REQUIRED_IOS_SIMULATOR: ${{ inputs.internal_only && 'iPhone Duo' || '' }}
+        PASTA_REQUIRED_IOS_SIMULATOR: 'iPhone Duo'
       run: scripts/ci-ios-e2e.sh create-simulator
     - name: Resolve Swift packages
       run: scripts/ci-ios-e2e.sh resolve
@@ -114,13 +108,7 @@ jobs:
       run: node scripts/release-train.mjs configure --tag "$MANIFEST" --surface ios
     - name: Stamp isolated release configuration
       run: python3 scripts/configure-release-train.py
-    - name: Select Xcode
-      if: inputs.internal_only != true
-      uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
-      with:
-        xcode-version: '27.0'
-    - name: Select Xcode 27.2 for Internal Alpha
-      if: inputs.internal_only == true
+    - name: Select Xcode for native iPhone Duo layouts
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
       with:
         xcode-version: '27.2'

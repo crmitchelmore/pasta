@@ -21,6 +21,11 @@ if surface == 'mac-direct':
     if (app / 'Contents/Resources/AppIcon.icns').read_bytes() != expected_icon.read_bytes():
         raise SystemExit('Wrong release train icon')
 else:
+    from ios_sdk import verify_sdk
+
+    selected_sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True).strip()
+    verify_sdk(info, selected_sdk)
+    print(f"Verified iPhone Duo device SDK: {info['DTSDKName']}")
     expected_icon = 'AppIconAlpha' if m['train'] == 'alpha' else 'AppIcon'
     if info.get('CFBundleIcons', {}).get('CFBundlePrimaryIcon', {}).get('CFBundleIconName') != expected_icon:
         raise SystemExit('Wrong release train icon')

@@ -16,8 +16,8 @@ verifies the signed archive and SDK, reapplies the existing exact-source CI
 gate and sets Xcode's `testFlightInternalTestingOnly` option. The worker
 requires one existing, manually distributed **Internal Alpha** group and
 verifies Apple's `VALID` and `INTERNAL_ONLY` result and exclusive group
-assignment in the job summary. Public Alpha and Stable builds keep their
-normal toolchain and delivery paths.
+assignment in the job summary. Public Alpha and Stable now use the same
+Duo simulator and SDK checks, but keep their own export and delivery paths.
 
 The [Pasta preflight host][hosted] reported the same image version that appears
 in the [runner inventory][inventory], with Xcode 27.2 and the Duo runtime.
