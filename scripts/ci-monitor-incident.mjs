@@ -2,7 +2,7 @@
 // workflow actor's personal email settings. Only manage this bot's own issues.
 export const incidentMarker = '<!-- pasta-production-monitor -->';
 
-export async function reportMonitorResult({ github, owner, repo, runId, status }) {
+export async function reportMonitorResult({ github, owner, repo, runId, status, freshness }) {
   if (status === 'cancelled') return;
   if (!['success', 'failure'].includes(status) || !/^\d+$/.test(String(runId))) {
     throw new Error('Missing monitor outcome or run identifier');
@@ -22,15 +22,22 @@ export async function reportMonitorResult({ github, owner, repo, runId, status }
     }
     return;
   }
+  const freshnessNote = {
+    unavailable: 'GitHub’s published-release reference was unavailable. The version comparison did not run.',
+    mismatch: 'The live appcast version differs from the verified published release.',
+    match: 'The appcast and verified published-release versions agree. Inspect the other probes.',
+  }[freshness];
+  const title = 'Production monitor: Pasta checks need attention';
   const body = `${incidentMarker}\nThe production monitor failed. Owner: @${owner}.\n\n`
+    + (freshnessNote ? freshnessNote + '\n\n' : '')
     + `[Inspect the failing workflow](${runURL}) for the site, download, appcast or published-release error.\n\n`
     + `Follow [the recovery procedure](https://github.com/${owner}/${repo}/blob/main/Docs/operations-recovery.md), then rerun Production monitor. A successful probe automatically closes this incident.\n\n`
     + 'Do not rewrite the feed to match a failed or unpublished tag.';
   if (incidents.length) {
     await github.rest.issues.update({ owner, repo, issue_number: incidents[0].number,
-      body, assignees: [owner] });
+      title, body, assignees: [owner] });
   } else {
     await github.rest.issues.create({ owner, repo,
-      title: 'Production monitor: Pasta website or update feed needs attention', body, assignees: [owner] });
+      title, body, assignees: [owner] });
   }
 }
