@@ -2,6 +2,14 @@
 // while standalone deployment and the six-hour monitor require success.
 // These probes check site headers, download routing, feed and asset reachability,
 // and compare against the newest published release, never an unpublished tag.
+//
+// Every request is retried with backoff before it may fail a test: a single
+// dropped connection, CDN 5xx or GitHub rate-limit response from a shared
+// runner IP is a hiccup, not an outage. (One-shot probes opened three
+// incidents in five days in Dec 2026; the following run and manual checks
+// showed production healthy every time.) Assertions still run against the
+// final response, so a genuinely broken site, feed or download fails every
+// attempt and trips the monitor exactly as before.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -11,14 +19,34 @@ const ORIGIN = process.env.LANDING_LIVE_ORIGIN ?? 'https://pasta.thinkplay.chatg
 const TIMEOUT_MS = 60_000; // Includes Sites, GitHub and release-asset CDN redirects.
 const UA = 'pasta-landing-live-probe/1 (+https://github.com/crmitchelmore/pasta)';
 
-async function probe(url, { method = 'HEAD', redirect = 'manual' } = {}) {
-  const response = await fetch(url, {
-    method,
-    redirect,
-    headers: { 'user-agent': UA, 'cache-control': 'no-cache' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  return response;
+// Transient statuses worth another attempt; any other status is returned to
+// the caller and asserted on immediately.
+const TRANSIENT_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [2_000, 5_000]; // waits before attempts 2 and 3
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function probe(url, { method = 'HEAD', redirect = 'manual', headers = {}, retryStatuses = [] } = {}) {
+  const retryable = new Set([...TRANSIENT_STATUSES, ...retryStatuses]);
+  let lastError;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
+    let response;
+    try {
+      response = await fetch(url, {
+        method,
+        redirect,
+        headers: { 'user-agent': UA, 'cache-control': 'no-cache', ...headers },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (error) {
+      lastError = error; // transport error (DNS, reset, TLS, timeout): retry
+      continue;
+    }
+    if (!retryable.has(response.status) || attempt === RETRY_DELAYS_MS.length) return response;
+    await response.body?.cancel().catch(() => {});
+  }
+  throw lastError;
 }
 
 test(`live: ${ORIGIN}/ responds 200 with security headers`, async () => {
@@ -81,9 +109,19 @@ test('live: appcast top version equals the newest PUBLISHED GitHub release', asy
   // not the newest tag: a tag whose release failed before publication must not
   // make the live feed look stale (issue #113). GitHub's releases/latest
   // endpoint is exactly that definition.
-  const api = await fetch('https://api.github.com/repos/crmitchelmore/pasta/releases/latest', {
-    headers: { 'user-agent': UA, accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+  // Authenticate when a token is available (the monitor workflow passes its
+  // GITHUB_TOKEN): unauthenticated calls from shared runner egress IPs share
+  // GitHub's 60-requests/hour/IP limit and intermittently return 403, which
+  // would read as an outage here, so a 403 is retried like a transient status.
+  const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
+  const api = await probe('https://api.github.com/repos/crmitchelmore/pasta/releases/latest', {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      accept: 'application/vnd.github+json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    retryStatuses: [403],
   });
   assert.equal(api.status, 200, 'Cannot verify published release: GitHub releases/latest unavailable');
   const body = await api.json();
